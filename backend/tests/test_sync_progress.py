@@ -83,9 +83,18 @@ class TestInspectImageMetadata:
                 {"digest": "sha256:child-unknown", "platform": {"os": "unknown", "architecture": "unknown"}},
             ]
         }
-        child_amd64 = {"layers": [{"size": 100}, {"size": 200}]}
-        child_arm64 = {"layers": [{"size": 50}]}
-        child_attestation = {"layers": [{"size": 10}]}
+        # amd64 and arm64 share one layer digest (same blob -> copied once).
+        # "sha256:SHARED" also checks that metadata keys are normalized to
+        # lowercase so they match skopeo's output lines.
+        child_amd64 = {"layers": [
+            {"digest": "sha256:SHARED", "size": 100},
+            {"digest": "sha256:amd64-only", "size": 200},
+        ]}
+        child_arm64 = {"layers": [
+            {"digest": "sha256:shared", "size": 100},
+            {"digest": "sha256:arm64-only", "size": 50},
+        ]}
+        child_attestation = {"layers": [{"digest": "sha256:attestation", "size": 10}]}
         procs = [
             _proc_with(json.dumps(_single_manifest_info()).encode()),   # inspect
             _proc_with(json.dumps(index).encode()),                     # inspect --raw
@@ -102,10 +111,16 @@ class TestInspectImageMetadata:
              patch("app.sync_engine.shutil.which", return_value="/usr/bin/skopeo"):
             meta = await inspect_image_metadata("docker.io/library/nginx:latest")
 
-        # copy --all replicates every manifest: denominator = 2+1+1 layers
+        # 5 manifest entries, but only 4 unique blobs; shared layers count once
         assert meta["layers_total"] == 4
         assert meta["size_bytes"] == 360
         assert meta["architectures"] == ["linux/amd64", "linux/arm64/v7"]
+        assert meta["blob_sizes"] == {
+            "sha256:shared": 100,
+            "sha256:amd64-only": 200,
+            "sha256:arm64-only": 50,
+            "sha256:attestation": 10,
+        }
         # child refs must be tag-stripped: name@digest, never name:tag@digest
         child_cmds = [c for c in cmds if "--raw" in c and "@sha256:" in c[-1]]
         assert len(child_cmds) == 3
@@ -137,6 +152,33 @@ class TestInspectImageMetadata:
         assert meta["layers_total"] == 2
         assert meta["size_bytes"] == 300
         assert meta["architectures"] == ["linux/amd64", "linux/arm64"]
+        # No partial child blobs leak into the fallback denominator
+        assert meta["blob_sizes"] == {"sha256:a": 100, "sha256:b": 200}
+
+    async def test_partial_child_blobs_are_discarded_on_fallback(self):
+        index = {
+            "manifests": [
+                {"digest": "sha256:child-amd64", "platform": {"os": "linux", "architecture": "amd64"}},
+                {"digest": "sha256:child-arm64", "platform": {"os": "linux", "architecture": "arm64"}},
+            ]
+        }
+        procs = [
+            _proc_with(json.dumps(_single_manifest_info()).encode()),
+            _proc_with(json.dumps(index).encode()),
+            _proc_with(json.dumps({"layers": [{"digest": "sha256:extra", "size": 999}]}).encode()),
+            _proc_with(b"not-json"),  # second child fails -> fallback discards extra
+        ]
+
+        async def fake_exec(*cmd, **kwargs):
+            return procs.pop(0)
+
+        with patch("asyncio.create_subprocess_exec", side_effect=fake_exec), \
+             patch("app.sync_engine.shutil.which", return_value="/usr/bin/skopeo"):
+            meta = await inspect_image_metadata("docker.io/library/nginx:latest")
+
+        assert meta["layers_total"] == 2
+        assert meta["size_bytes"] == 300
+        assert meta["blob_sizes"] == {"sha256:a": 100, "sha256:b": 200}
 
     async def test_skopeo_flags_order(self):
         calls = []
@@ -248,7 +290,7 @@ class TestOutputProgressTracking:
             "layers_total": 4,
             "size_bytes": 1000,
             "architectures": ["linux/amd64"],
-            "blob_sizes": {"aaa": 100, "bbb": 150},
+            "blob_sizes": {"sha256:aaa": 100, "sha256:bbb": 150},
         }
         with patch("app.execution.sync_image", fake_sync), \
              patch("app.execution.inspect_image_metadata", AsyncMock(return_value=metadata)):
@@ -262,6 +304,83 @@ class TestOutputProgressTracking:
         # rate needs a >=6s window; the sync finished in ms
         assert progress["rate_bytes_per_sec"] is None
         # Registry entry is gone once the execution finishes
+        assert get_sync_progress(task.id) is None
+
+    async def test_real_metadata_digests_drive_percent_and_rate(self, db_session):
+        """inspect_image_metadata output keys must match the output-line digests."""
+        task = _make_task(db_session)
+        shared = "sha256:" + "1" * 64
+        amd_only = "sha256:" + "2" * 64
+        arm_only = "sha256:" + "3" * 64
+        index = {
+            "manifests": [
+                {"digest": "sha256:child-amd64", "platform": {"os": "linux", "architecture": "amd64"}},
+                {"digest": "sha256:child-arm64", "platform": {"os": "linux", "architecture": "arm64"}},
+            ]
+        }
+        child_amd64 = {"layers": [
+            {"digest": shared, "size": 100},
+            {"digest": amd_only, "size": 300},
+        ]}
+        child_arm64 = {"layers": [
+            {"digest": shared, "size": 100},
+            {"digest": arm_only, "size": 600},
+        ]}
+        procs = [
+            _proc_with(json.dumps({
+                "Architecture": "amd64", "Os": "linux",
+                "LayersData": [{"Digest": shared, "Size": 100}, {"Digest": amd_only, "Size": 300}],
+            }).encode()),
+            _proc_with(json.dumps(index).encode()),
+            _proc_with(json.dumps(child_amd64).encode()),
+            _proc_with(json.dumps(child_arm64).encode()),
+        ]
+
+        async def fake_exec(*cmd, **kwargs):
+            return procs.pop(0)
+
+        with patch("asyncio.create_subprocess_exec", side_effect=fake_exec), \
+             patch("app.sync_engine.shutil.which", return_value="/usr/bin/skopeo"):
+            metadata = await inspect_image_metadata(task.source_image)
+
+        # Unique blobs: shared 100 + amd-only 300 + arm-only 600 = 1000
+        assert metadata["layers_total"] == 3
+        assert metadata["size_bytes"] == 1000
+        assert set(metadata["blob_sizes"]) == {shared, amd_only, arm_only}
+
+        captured = {}
+        offset = {"seconds": 0.0}
+        real_monotonic = time.monotonic
+
+        async def fake_sync(**kwargs):
+            kwargs["on_output"](f"Copying blob {shared}")
+            offset["seconds"] = 8.0  # simulate 8s between layer starts
+            kwargs["on_output"](f"Copying blob {amd_only}")
+            # Retried / other-platform repeat of a started blob must not double count
+            kwargs["on_output"](f"Copying blob {shared}")
+            captured["progress"] = get_sync_progress(task.id)
+            return SyncResult(
+                success=True, output="", error="",
+                started_at=datetime.now(timezone.utc),
+                finished_at=datetime.now(timezone.utc),
+            )
+
+        def fake_monotonic():
+            return real_monotonic() + offset["seconds"]
+
+        with patch("app.execution.sync_image", fake_sync), \
+             patch("app.execution.inspect_image_metadata", AsyncMock(return_value=metadata)), \
+             patch("app.execution.time.monotonic", side_effect=fake_monotonic):
+            await execute_sync(task.id, force=True)
+
+        progress = captured["progress"]
+        assert progress["layers_done"] == 2
+        assert progress["layers_total"] == 3
+        assert progress["percent"] == 40  # (100 + 300) / 1000
+        assert progress["rate_bytes_per_sec"] is not None
+        assert progress["rate_bytes_per_sec"] > 0
+        # 300 newly-known bytes over 8 simulated seconds
+        assert 30 <= progress["rate_bytes_per_sec"] <= 40
         assert get_sync_progress(task.id) is None
 
     async def test_probe_failure_does_not_block_sync(self, db_session):
@@ -332,8 +451,8 @@ class TestProgressSnapshot:
                 "layers_total": 4,
                 "size_bytes": 1000,
                 "architectures": [],
-                "blob_sizes": {"a": 250, "b": 250, "c": 250},
-                "started": {"a", "b", "c"},
+                "blob_sizes": {"sha256:a": 250, "sha256:b": 250, "sha256:c": 250},
+                "started": {"sha256:a", "sha256:b", "sha256:c"},
                 "cum_bytes": 750,
                 "history": [(now - 10, 250)],
             }
@@ -362,6 +481,25 @@ class TestProgressSnapshot:
         finally:
             with _state_lock:
                 _sync_progress.pop(9995, None)
+
+    def test_layer_ratio_fallback_when_byte_accounting_misses(self):
+        with _state_lock:
+            _sync_progress[9993] = {
+                "layers_total": 4,
+                "size_bytes": 1000,
+                "architectures": [],
+                "blob_sizes": {"sha256:a": 250, "sha256:b": 250},
+                "started": {"sha256:unknown"},
+                "cum_bytes": 0,
+                "history": [(time.monotonic(), 0)],
+            }
+        try:
+            progress = get_sync_progress(9993)
+            assert progress["percent"] == 25  # 1/4 layers, not 0%
+            assert progress["rate_bytes_per_sec"] is None
+        finally:
+            with _state_lock:
+                _sync_progress.pop(9993, None)
 
     def test_zero_total_returns_none(self):
         with _state_lock:

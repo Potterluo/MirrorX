@@ -41,14 +41,16 @@ class ChildrenStats(BaseModel):
 class SyncProgress(BaseModel):
     """Best-effort layer-based progress for a running sync.
 
-    ``percent`` = started layers / total layers (skopeo's non-TTY output
-    reveals layer starts, not byte counts), so it is an estimate and ETA
-    values derived from it must be presented as approximate.
+    ``percent`` = started-layer bytes / total unique layer bytes when the
+    inspect metadata joins with skopeo's output lines, otherwise the
+    started/total layer ratio (skopeo's non-TTY output reveals layer starts,
+    not byte counts). Either way it is an estimate and ETA values derived
+    from it must be presented as approximate.
     """
     percent: int = Field(ge=0, le=100, description="Byte-weighted progress; capped at 99 until completion")
-    layers_total: int
+    layers_total: int = Field(description="Unique layer blobs across all manifests copied by --all")
     layers_done: int
-    size_bytes: int = Field(description="Sum of layer sizes across the manifests skopeo syncs")
+    size_bytes: int = Field(description="Sum of unique layer sizes across the manifests skopeo syncs")
     architectures: list[str] = Field(default_factory=list, description="Source image platforms; from the OCI index when multi-arch")
     rate_bytes_per_sec: Optional[int] = Field(
         default=None,

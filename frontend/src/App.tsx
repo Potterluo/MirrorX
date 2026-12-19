@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AppFooter } from '@/components/AppFooter';
+import { BlogPet } from '@/components/BlogPet';
 import { CommandBar } from '@/components/CommandBar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { Live2dPet } from '@/components/Live2dPet';
 import { StatsLine } from '@/components/StatsLine';
 import { TaskFormDialog } from '@/components/TaskFormDialog';
 import { TaskInspector } from '@/components/TaskInspector';
@@ -25,10 +25,10 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { BatchActionResponse, SyncTask, TaskFilters } from '@/types';
 
 export default function App() {
-  // 看板娘偏好（页脚 🐟 按钮 / Shift+L 切换；写入 localStorage 持久化）
-  const [live2dOn, setLive2dOn] = useState(() => localStorage.getItem('mirrorx-live2d') !== '0');
-  const toggleLive2d = useCallback(() => {
-    setLive2dOn((value) => {
+  // 看板娘偏好（页脚按钮 / Shift+L 切换；沿用历史 storage key 保留旧偏好）
+  const [petOn, setPetOn] = useState(() => localStorage.getItem('mirrorx-live2d') !== '0');
+  const togglePet = useCallback(() => {
+    setPetOn((value) => {
       const next = !value;
       localStorage.setItem('mirrorx-live2d', next ? '1' : '0');
       return next;
@@ -268,7 +268,7 @@ export default function App() {
       const inField = !!target?.closest('input, textarea, select, [contenteditable="true"]');
       if (e.shiftKey && e.key.toUpperCase() === 'L' && !inField && !inOverlay) {
         e.preventDefault();
-        toggleLive2d();
+        togglePet();
         return;
       }
       if (inInteractive) return;
@@ -290,7 +290,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [moveSelection, createOpen, editTask, pinned, closeDrawer, toggleLive2d]);
+  }, [moveSelection, createOpen, editTask, pinned, closeDrawer, togglePet]);
 
   function handleRowClick(id: number) {
     setSelectedTaskId(id);
@@ -540,11 +540,11 @@ export default function App() {
 
       <AppFooter
         version={version}
-        live2dOn={live2dOn}
-        onToggleLive2d={toggleLive2d}
+        petOn={petOn}
+        onTogglePet={togglePet}
       />
 
-      <Live2dPet enabled={live2dOn} />
+      <BlogPet enabled={petOn} />
 
       <TaskFormDialog
         open={createOpen || !!editTask}

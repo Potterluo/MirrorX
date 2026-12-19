@@ -4,17 +4,17 @@ import { FishIcon } from 'lucide-react';
 
 export function AppFooter({
   version,
-  live2dOn,
-  onToggleLive2d,
+  petOn,
+  onTogglePet,
 }: {
   version?: string;
-  live2dOn: boolean;
-  onToggleLive2d: () => void;
+  petOn: boolean;
+  onTogglePet: () => void;
 }) {
   return (
     <footer className="flex min-h-8 shrink-0 items-center justify-between gap-3 border-t bg-background px-4 py-1.5 text-[11px] text-muted-foreground sm:px-6">
       <div className="flex items-center gap-1.5">
-        <Live2dToggle live2dOn={live2dOn} onToggleLive2d={onToggleLive2d} />
+        <PetToggle petOn={petOn} onTogglePet={onTogglePet} />
         <div className="hidden items-center gap-1.5 lg:flex" aria-label="键盘快捷键">
         <kbd className="rounded-sm border bg-card px-1.5 py-0.5 font-mono text-[10px]">j</kbd>
         <span>/</span>
@@ -45,22 +45,22 @@ export function AppFooter({
 }
 
 /** 页脚左侧的看板娘开关（所有断点可见）。 */
-export function Live2dToggle({
-  live2dOn,
-  onToggleLive2d,
+export function PetToggle({
+  petOn,
+  onTogglePet,
 }: {
-  live2dOn: boolean;
-  onToggleLive2d: () => void;
+  petOn: boolean;
+  onTogglePet: () => void;
 }) {
   return (
     <button
       type="button"
-      aria-label={live2dOn ? '隐藏看板娘' : '显示看板娘'}
-      title={live2dOn ? '隐藏看板娘（Shift+L）' : '显示看板娘（Shift+L）'}
-      onClick={onToggleLive2d}
+      aria-label={petOn ? '隐藏看板娘' : '显示看板娘'}
+      title={petOn ? '隐藏看板娘（Shift+L）' : '显示看板娘（Shift+L）'}
+      onClick={onTogglePet}
       className="mr-2 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground lg:mr-3"
     >
-      <FishIcon className={live2dOn ? 'size-4 text-info' : 'size-4 text-muted-foreground'} />
+      <FishIcon className={petOn ? 'size-4 text-info' : 'size-4 text-muted-foreground'} />
     </button>
   );
 }

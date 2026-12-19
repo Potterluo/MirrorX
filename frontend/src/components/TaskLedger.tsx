@@ -42,6 +42,7 @@ import {
 } from '@/components/ui/hover-card';
 import { fmtCompact, formatBytes, formatEta } from '@/lib/format';
 import { copyText } from '@/lib/clipboard';
+import { resolveSyncProgress } from '@/lib/syncProgress';
 import { cn } from '@/lib/utils';
 import { StatusBadge, TaskTypeBadge } from '@/components/StatusBadge';
 import type { SyncTask } from '@/types';
@@ -355,7 +356,7 @@ export function TaskLedger({
                 const cs = task.children_stats;
                 const isRepoParent = isRepoTask && !task.parent_id;
                 const isRunning = task.last_status === 'running';
-                const progress = isRunning ? task.sync_progress : undefined;
+                const progress = isRunning ? resolveSyncProgress(task.sync_progress) : undefined;
                 const parentTotal = isRepoParent && cs ? cs.total : 0;
                 const parentDone = isRepoParent && cs ? cs.success + cs.failed + cs.cancelled : 0;
                 const parentPercent = parentTotal > 0
@@ -469,6 +470,9 @@ export function TaskLedger({
                           <HoverCardContent align="end" className="w-64 p-3">
                             <div className="text-xs">
                               <div className="border-b border-border pb-1.5 text-[12px] font-semibold">同步详情</div>
+                              {progress.percentSource === 'layers' && (
+                                <div className="mt-1 text-[11px] text-warning">按已完成层数估算</div>
+                              )}
                               <div className="mt-1.5 space-y-1">
                                 <div className="flex justify-between gap-3">
                                   <span className="text-muted-foreground">层数</span>

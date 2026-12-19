@@ -28,6 +28,7 @@ import {
 } from '@/hooks/useTasks';
 import { copyText } from '@/lib/clipboard';
 import { fmtCompact, fmtDuration, formatBytes, formatEta } from '@/lib/format';
+import { resolveSyncProgress, type EffectiveSyncProgress } from '@/lib/syncProgress';
 import { cn } from '@/lib/utils';
 import { StatusBadge, TaskTypeBadge } from '@/components/StatusBadge';
 import type { SyncLog, SyncProgress, SyncTask } from '@/types';
@@ -73,7 +74,7 @@ function InspectorLogs({
   const [logTab, setLogTab] = useState<'output' | 'recent'>('output');
   const [selectedLogId, setSelectedLogId] = useState<number | null>(null);
   const [liveOutput, setLiveOutput] = useState<string[]>([]);
-  const [liveProgress, setLiveProgress] = useState<SyncProgress | null>(null);
+  const [liveProgress, setLiveProgress] = useState<EffectiveSyncProgress | null>(null);
   const [streamState, setStreamState] = useState<StreamState>('idle');
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -122,7 +123,10 @@ function InspectorLogs({
           queryClient.invalidateQueries({ queryKey: taskKeys.logs(taskId) });
         } else {
           setLiveOutput((previous) => [...previous, data.line ?? '']);
-          if (data.progress) setLiveProgress(data.progress);
+          if (data.progress) {
+            const resolved = resolveSyncProgress(data.progress);
+            if (resolved) setLiveProgress(resolved);
+          }
         }
       } catch {
         // Ignore malformed events; polling still provides persisted output.
@@ -204,6 +208,7 @@ function InspectorLogs({
           {runningLog && liveProgress && (
             <span className="font-normal text-info tabular-nums">
               {liveProgress.percent}% · {formatEta(liveProgress.percent, selectedLog?.started_at)}
+              {liveProgress.percentSource === 'layers' ? ' · 按层估算' : ''}
               {liveProgress.rate_bytes_per_sec ? (
                 <> · ↓ {formatBytes(liveProgress.rate_bytes_per_sec)}/s</>
               ) : null}

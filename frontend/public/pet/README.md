@@ -1,0 +1,68 @@
+# 看板娘素材
+
+`*.webm` 都是 **VP9-alpha 透明视频**，640×360，取自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的 `dsh-pet/assets/webm/`，**全部 115 段**都在这里。
+
+`manifest.json` 是清单，组件按它选片：
+
+```json
+[{ "file": "clip-001.webm", "label": "被落叶淹没", "kind": "pool", "cat": "时节", "size": 766832 }]
+```
+
+| 字段    | 含义                                                                                          |
+| :------ | :-------------------------------------------------------------------------------------------- |
+| `file`  | 实际文件名。常驻的十二段用了语义名（`idle`、`tap-joy`、`sleep-in`…），其余按 `clip-NNN` 编号  |
+| `label` | 原始中文动画名，方便对照上游                                                                  |
+| `kind`  | 固定用途，见下表，决定何时播                                                                  |
+| `cat`   | 随机池的分类（仅 `kind: pool`），权重见下表                                                   |
+| `slot`  | 吃白饭五段的槽位（仅 `kind: baifan`）：`descend` / `chase` / `expect` / `eatBowl` / `eatBall` |
+| `size`  | 字节数，用于校验下载完整性                                                                    |
+| `mov`   | Safari 用的 HEVC-alpha 版本，在 `mov/` 下；没有这个字段的片段 Safari 上不播                   |
+
+| `kind`   | 数量 | 用途                               |
+| :------- | :--- | :--------------------------------- |
+| `idle`   | 1    | 待机循环                           |
+| `tap`    | 5    | 点一下的回应，只从这五段里抽       |
+| `sleep`  | 3    | 双击睡觉：入睡、循环、醒来         |
+| `drag`   | 1    | 拖拽时的悬空反馈                   |
+| `impact` | 1    | 甩出撞到边界且速度够快时的眩晕扶额 |
+| `baifan` | 5    | 吃白饭玩法专用，不进随机池         |
+| `pool`   | 99   | 随机小动作池，按 `cat` 加权抽      |
+
+| `cat`      | 数量 | 权重 | 说明                                                                                                   |
+| :--------- | :--- | :--- | :----------------------------------------------------------------------------------------------------- |
+| `小动作`   | 18   | 20   | 上游同名分类                                                                                           |
+| `玩耍`     | 27   | 20   | 上游同名分类                                                                                           |
+| `吃什么`   | 12   | 16   | 上游同名分类                                                                                           |
+| `时节`     | 21   | 14   | 上游同名分类                                                                                           |
+| `文字`     | 2    | 10   | 上游同名分类（带文字，镜像会颠倒，所以不镜像）                                                         |
+| `站点限定` | 19   | 10   | 上游当事件或走位动画（余额、工作状态、碎碎念、走位、转向），博客里没有对应事件，留在随机池免得素材闲置 |
+
+## Safari 子集
+
+`mov/*.mov` 是 **HEVC-with-Alpha**（`hvc1`），同样 640×360，取自上游 Release `assets-mov` 的整包（115 段，约 147 MB），这里只留组件用得到的 11 段：待机、5 段点击回应、3 段睡觉、拖拽、撞击，约 11 MB。Safari 能解码 VP9 的 webm 但会丢掉 alpha（黑底），所以 macOS 与 iOS 的 WebKit 走这套。
+
+## 吃白饭
+
+`baifan/bowl-full.png`、`bowl-empty.png`、`rice-ball.png`（512×512）取自上游的 `dsh-pet/assets/pic/baifan/`，是玩法里的碗饭、空碗与饭团。
+
+## 构图
+
+角色在源片里的大小与站位是固定的（水平中心 x≈320、脚底 y≈332），所以组件对所有片段用同一缩放（`252 / 274`）与同一锚点，不按每段包围盒归一化。舞台 240×252 不裁切，宽道具（烟花、蝴蝶）会外溢到页面上。
+
+## 表情包
+
+`memes/meme-01.png` … `meme-27.png`，384×384，同样取自上游的 `dsh-pet/assets/memes/`，共 27 张。说话时按概率随机配一张（大肥鱼自己的梗图，部分带字）。
+
+## 署名与许可
+
+- 素材仓库：[PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（**素材禁止商用**）
+- 形象：社区二创的 DeepSeek「大肥鱼」（鲸鱼娘），非官方形象。原型「溟月」出自 B 站 [@上善无形](https://space.bilibili.com/4456176)，DeepSeek 版设计出自 B 站 [@ZipZipPipe](https://space.bilibili.com/4168597)
+- 形象许可：[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)，署名 · 非商业 · 相同方式共享
+
+本站是个人非商业博客，按上述条款署名使用。若你复用这些文件，请保留本文件与署名。
+
+## MirrorX 集成
+
+- 素材目录与 `manifest.json` 原样取自 [Potterluo/keriko-blog](https://github.com/Potterluo/keriko-blog) 的 `public/pet`（commit `a48875f137d52e10621db3bd077dd8b44275ac78`）。
+- 交互运行时移植自该仓库 `src/components/ui/BlogPet.astro`（仓库代码 MIT，Copyright (c) 2026 CnBarrier），位于 `frontend/src/lib/blogPetRuntime.ts`；React 宿主为 `frontend/src/components/BlogPet.tsx`。移植仅调整 React 挂载/清理、页脚避让与主题样式 token，玩法与上游一致。
+- 素材许可仍为 **CC BY-NC-SA 4.0（署名 · 非商业 · 相同方式共享）**，并非 MIT；再分发时请保留本文件与全部署名。

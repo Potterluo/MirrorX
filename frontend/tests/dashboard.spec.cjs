@@ -699,6 +699,31 @@ test.describe("MirrorX Dashboard", () => {
     await expect(page.getByText("arm64", { exact: true })).toBeVisible();
   });
 
+  test("zero backend percent falls back to the layer ratio in the ledger", async ({ page }) => {
+    const layerOnlyTask = {
+      ...RUNNING_PROGRESS_TASK,
+      sync_progress: {
+        ...RUNNING_PROGRESS_TASK.sync_progress,
+        percent: 0,
+        rate_bytes_per_sec: null,
+      },
+    };
+    await mockApi(page, { tasks: [layerOnlyTask] });
+    await page.goto("/");
+    await page.waitForSelector('[role="row"][data-task-id]');
+
+    const row = page.locator('[role="row"][data-task-id]').first();
+    // 5/12 层 → 42%（不是后端返回的 0%）
+    await expect(row).toContainText("42%");
+    await expect(row).not.toContainText("0%");
+    await expect(row.locator('[data-eta="1"]')).toHaveText(/\S/);
+    await expect(page.locator('[data-progress-bar="1"]')).toBeVisible();
+
+    await page.locator('[data-progress-trigger="1"]').hover();
+    await expect(page.getByText("按已完成层数估算")).toBeVisible();
+    await expect(page.getByText("5/12 层", { exact: true })).toBeVisible();
+  });
+
   test("non-running tasks do not render progress bars", async ({ page }) => {
     await mockApi(page);
     await page.goto("/");
@@ -727,26 +752,51 @@ test.describe("MirrorX Dashboard", () => {
     await expect(drawer(page)).toContainText("42% ·");
   });
 
-  test("live2d pet toggles via footer button and Shift+L", async ({ page }) => {
+  test("SSE zero percent falls back to layer estimate in the inspector header", async ({ page }) => {
+    await mockApi(page, {
+      tasks: [{ ...BASE_TASK, last_status: "running" }],
+      logs: [{ ...LOG_ENTRY, status: "running", finished_at: null }],
+    });
+    await page.route("**/api/tasks/1/logs/stream", (route) => route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'data: {"line":"Copying blob sha256:abc123","progress":{"percent":0,"layers_total":12,"layers_done":5,"size_bytes":1288490188,"architectures":["linux/amd64"],"rate_bytes_per_sec":null}}\n\n',
+    }));
+    await page.goto("/");
+    await openDrawerOnFirstRow(page);
+
+    await expect(drawer(page)).toContainText("42%", { timeout: 5000 });
+    await expect(drawer(page)).toContainText("按层估算");
+  });
+
+  test("blog pet (video) toggles via footer button and Shift+L", async ({ page }) => {
     await mockApi(page);
     await page.goto("/");
     await page.waitForSelector('[role="row"][data-task-id]');
 
-    const petCanvas = page.locator('canvas[aria-label="看板娘鲸鱼娘"]');
+    const petRoot = page.locator("[data-pet]");
+    const petVideos = page.locator("[data-pet-video]");
+    const legacyCanvas = page.locator('canvas[aria-label="看板娘鲸鱼娘"]');
     await expect(page.getByRole("button", { name: "隐藏看板娘" })).toBeVisible();
-    await expect(petCanvas).toBeVisible({ timeout: 15000 });
+    await expect(petRoot).toBeVisible({ timeout: 15000 });
+    await expect(petRoot).toHaveAttribute("data-pet-init", "1");
+    await expect(petVideos).toHaveCount(2);
+    await expect(petVideos.first()).toHaveAttribute("src", /\/pet\/idle\.webm$/);
+    // 旧的 Live2D canvas 不再存在
+    await expect(legacyCanvas).toHaveCount(0);
 
-    // 页脚 🐟 按钮关闭：画布销毁（不留残影），偏好持久化
+    // 页脚按钮关闭：运行时卸载（组件不存在），偏好持久化
     await page.getByRole("button", { name: "隐藏看板娘" }).click();
     await expect(page.getByRole("button", { name: "显示看板娘" })).toBeVisible();
-    await expect(petCanvas).toHaveCount(0);
+    await expect(petRoot).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem("mirrorx-live2d"))).toBe("0");
 
     // Shift+L 重新唤起
     await page.keyboard.press("Shift+l");
     await expect(page.getByRole("button", { name: "隐藏看板娘" })).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem("mirrorx-live2d"))).toBe("1");
-    await expect(petCanvas).toBeVisible({ timeout: 15000 });
+    await expect(petRoot).toBeVisible({ timeout: 15000 });
+    await expect(petRoot).toHaveAttribute("data-pet-init", "1");
   });
 
   test("switches to batch import mode", async ({ page }) => {

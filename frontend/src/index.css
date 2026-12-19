@@ -201,21 +201,12 @@
   animation: rise-in 0.28s cubic-bezier(0.2, 0.7, 0.3, 1) both;
 }
 
-/* ── Live2D 看板娘（左下角，页脚之上；widget 自带 #waifu 样式在此覆盖）── */
-body.live2d-on #waifu {
-  position: fixed !important;
-  left: 0 !important;
-  right: auto !important;
-  bottom: 40px !important;
-  z-index: 30 !important; /* 低于抽屉(40)/弹窗(50)，不遮挡交互层 */
-}
-body.live2d-hidden #waifu {
+/* ── 看板娘（keriko-blog BlogPet：透明视频动画，左下角）── */
+/* 浏览器自带的画中画按钮浮在视频上，看着像坏了，一律藏掉 */
+[data-pet-video]::-webkit-media-controls,
+[data-pet-video]::-webkit-media-controls-enclosure,
+[data-pet-video]::-webkit-media-controls-overlay-play-button {
   display: none !important;
-}
-@media (max-width: 767px) {
-  body.live2d-on #waifu {
-    display: none !important; /* 控制台以桌面为主，小屏默认不占位 */
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

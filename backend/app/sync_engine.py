@@ -217,9 +217,17 @@ async def inspect_image_metadata(image_ref: str, *, tls_verify: bool = True) -> 
     also fetched (raw JSON, lowercase per-layer ``size``) and the layer count
     plus byte size are summed across platforms to match the real work.
 
-    Returns ``{"layers_total", "size_bytes", "architectures"}`` or ``None``
-    when anything fails (skopeo missing, timeout, auth error, non-JSON
-    output). Callers must degrade gracefully — this never blocks the sync.
+    Shared layers are counted ONCE: ``blob_sizes`` is keyed by the full,
+    lowercase digest (``sha256:...``) exactly as skopeo prints it, and
+    ``layers_total`` / ``size_bytes`` are derived from that map. `copy --all`
+    prints one "Copying blob" line per distinct blob, even when the same
+    layer appears in several platform manifests, so summing manifest entries
+    would make the denominator permanently larger than the numerator.
+
+    Returns ``{"layers_total", "size_bytes", "architectures", "blob_sizes"}``
+    or ``None`` when anything fails (skopeo missing, timeout, auth error,
+    non-JSON output). Callers must degrade gracefully — this never blocks
+    the sync.
 
     Note: ``--src-proxy`` is a copy-only flag, so inspect traffic follows the
     process environment (HTTP(S)_PROXY), not the per-registry egress routing.
@@ -233,21 +241,27 @@ async def inspect_image_metadata(image_ref: str, *, tls_verify: bool = True) -> 
         return None
 
     layers_data = info.get("LayersData") or []
-    layers_total = len(layers_data) or len(info.get("Layers") or [])
+    fallback_layers_total = len(layers_data) or len(info.get("Layers") or [])
     # skopeo serializes Go struct fields capitalized ("Size"); older builds
     # may use lowercase. Accept both.
-    size_bytes = sum(
+    fallback_size_bytes = sum(
         int(layer.get("Size") or layer.get("size") or 0)
         for layer in layers_data
         if isinstance(layer, dict)
     )
     # digest -> size, feeds the download-rate estimate (output blob lines
-    # carry digests; joining with this map yields per-layer bytes).
-    blob_sizes: dict[str, int] = {
-        str(layer["Digest"]): int(layer.get("Size") or layer.get("size") or 0)
-        for layer in layers_data
-        if isinstance(layer, dict) and layer.get("Digest")
-    }
+    # carry full "sha256:..." digests; joining with this map yields per-layer
+    # bytes). Normalize to lowercase so lookups never depend on casing.
+    blob_sizes: dict[str, int] = {}
+    for layer in layers_data:
+        if not isinstance(layer, dict):
+            continue
+        digest = layer.get("Digest") or layer.get("digest")
+        if not digest:
+            continue
+        key = str(digest).strip().lower()
+        size = int(layer.get("Size") or layer.get("size") or 0)
+        blob_sizes[key] = max(blob_sizes.get(key, 0), size)
 
     architectures: list[str] = []
     child_manifests: list[str] = []
@@ -274,14 +288,16 @@ async def inspect_image_metadata(image_ref: str, *, tls_verify: bool = True) -> 
             architectures.append(f"{info.get('Os') or 'unknown'}/{arch}")
 
     # copy --all replicates EVERY platform in the index, so the progress
-    # denominator (layer count) and size must sum all child manifests —
-    # using only the default variant would saturate percent at roughly
-    # 1/N of the real work. Fetch each child manifest (raw JSON carries
-    # lowercase per-layer "size") and aggregate. Bound the fetch count;
-    # on any failure fall back to the default-variant totals.
+    # denominator must include blobs from all child manifests — using only
+    # the default variant would saturate percent at roughly 1/N of the real
+    # work. Fetch each child manifest (raw JSON carries lowercase per-layer
+    # "size"/"digest") and aggregate by UNIQUE digest. Bound the fetch count;
+    # on any failure fall back to the default-variant totals (and discard
+    # any partially collected child blobs so the denominator stays coherent).
     if 0 < len(child_manifests) <= 24:
-        summed_layers = 0
-        summed_size = 0
+        child_blob_sizes: dict[str, int] = {}
+        child_entry_count = 0
+        child_entry_size = 0
         all_children_ok = True
         repo_name = _strip_tag(image_ref)
         for digest in child_manifests:
@@ -290,25 +306,35 @@ async def inspect_image_metadata(image_ref: str, *, tls_verify: bool = True) -> 
                 f"{repo_name}@{digest}",
                 tls_verify,
             )
-            if isinstance(child, dict) and child.get("layers"):
-                summed_layers += len(child["layers"])
-                summed_size += sum(
-                    int(layer.get("size") or layer.get("Size") or 0)
-                    for layer in child["layers"]
-                    if isinstance(layer, dict)
-                )
-                for layer in child["layers"]:
-                    if isinstance(layer, dict) and layer.get("digest"):
-                        blob_sizes[str(layer["digest"])] = int(
-                            layer.get("size") or layer.get("Size") or 0
-                        )
-            else:
+            if not isinstance(child, dict) or not isinstance(child.get("layers"), list):
                 all_children_ok = False
+                continue
+            for layer in child["layers"]:
+                if not isinstance(layer, dict):
+                    continue
+                size = int(layer.get("size") or layer.get("Size") or 0)
+                child_entry_count += 1
+                child_entry_size += size
+                digest_value = layer.get("digest") or layer.get("Digest")
+                if digest_value:
+                    key = str(digest_value).strip().lower()
+                    child_blob_sizes[key] = max(child_blob_sizes.get(key, 0), size)
         if all_children_ok:
-            layers_total = summed_layers
-            size_bytes = summed_size
+            blob_sizes = child_blob_sizes
+            fallback_layers_total = child_entry_count
+            fallback_size_bytes = child_entry_size
         else:
             logger.debug("Child manifest fetch incomplete for %s; using default-variant totals", image_ref)
+
+    # Byte-weighted progress is only meaningful when the denominator came
+    # from the same digest-keyed blob map. When no digests are available
+    # (very old skopeo), fall back to manifest entry counts + sizes.
+    if blob_sizes:
+        layers_total = len(blob_sizes)
+        size_bytes = sum(blob_sizes.values())
+    else:
+        layers_total = fallback_layers_total
+        size_bytes = fallback_size_bytes
 
     if layers_total == 0 and not architectures:
         return None

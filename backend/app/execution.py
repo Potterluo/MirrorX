@@ -206,9 +206,11 @@ _sync_progress: dict[int, dict] = {}
 
 # skopeo's non-TTY copy output announces every layer it starts:
 #   "Copying blob sha256:<digest>"
-# Retries and multi-arch copies re-print the same lines, so progress must be
-# counted per distinct digest, not per line.
-_COPYING_BLOB_RE = re.compile(r"Copying blob sha256:([0-9a-fA-F]{2,64})")
+# Keep the algorithm prefix in the captured digest: blob_sizes (from
+# skopeo inspect) is keyed by the full "sha256:..." string. Retries and
+# multi-arch copies re-print the same lines, so progress must be counted
+# per distinct digest, not per line.
+_COPYING_BLOB_RE = re.compile(r"Copying blob ((?:sha\d+):[0-9a-fA-F]{2,128})")
 
 
 def get_sync_progress(task_id: int) -> dict | None:
@@ -239,10 +241,14 @@ def get_sync_progress(task_id: int) -> dict | None:
         while len(history) > 2 and now - history[0][0] > 60:
             history.pop(0)
 
-        # Byte-weighted percent when layer sizes are known — smoother than
-        # the per-layer count. Fall back to the layer ratio otherwise.
+        # Byte-weighted percent when layer sizes are known AND at least one
+        # started layer matched a known blob — smoother than the per-layer
+        # count. Fall back to the layer ratio whenever byte accounting is
+        # unavailable (no blob_sizes, inspect returned no sizes, or the
+        # output digests could not be joined with the metadata), so the UI
+        # never shows 0% while layers are visibly progressing.
         total_bytes = progress["size_bytes"]
-        if progress.get("blob_sizes") and total_bytes > 0:
+        if progress.get("blob_sizes") and total_bytes > 0 and cum_now > 0:
             percent = min(99, round(cum_now / total_bytes * 100))
         else:
             percent = min(99, round(done / total * 100))
@@ -375,11 +381,10 @@ async def _execute_locked(task_id: int, on_output=None, force: bool = False, pre
                     with _state_lock:
                         progress = _sync_progress.get(task_id)
                         if progress is not None and digest not in progress["started"]:
-                            progress["started"][digest] = time.monotonic()
+                            now = time.monotonic()
+                            progress["started"][digest] = now
                             progress["cum_bytes"] += progress["blob_sizes"].get(digest, 0)
-                            progress["history"].append(
-                                (time.monotonic(), progress["cum_bytes"])
-                            )
+                            progress["history"].append((now, progress["cum_bytes"]))
                 with _stream_lock:
                     buf = _stream_buffers.get(task_id)
                     if buf is not None:
