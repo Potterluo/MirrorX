@@ -6,6 +6,10 @@ import type {
   BatchCreateResponse,
   CronDescribeResponse,
   HealthResponse,
+  ImageAvailabilityResponse,
+  ImageSearchResponse,
+  ImageSearchSourcesResponse,
+  ImageTagsResponse,
   ListTasksParams,
   PaginatedTasks,
   StatsResponse,
@@ -85,10 +89,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  timeoutMs = TIMEOUT_MS,
+): Promise<T> {
   const url = `${BASE_URL}${path}`;
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(url, {
@@ -214,6 +222,43 @@ export const apiClient = {
   // ── Cron ──────────────────────────────────────────────────────
   describeCron: (expr: string): Promise<CronDescribeResponse> =>
     request(`/tasks/cron/describe?expr=${encodeURIComponent(expr)}`),
+
+  // ── Image Search ──────────────────────────────────────────────
+  listImageSources: (): Promise<ImageSearchSourcesResponse> =>
+    request('/images/sources'),
+
+  searchImages: (params: {
+    q: string;
+    source?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ImageSearchResponse> => {
+    const search = new URLSearchParams();
+    search.set('q', params.q);
+    if (params.source && params.source !== 'all') search.set('source', params.source);
+    if (params.page !== undefined) search.set('page', String(params.page));
+    if (params.pageSize !== undefined) search.set('page_size', String(params.pageSize));
+    return request(`/images/search?${search.toString()}`);
+  },
+
+  getImageTags: (reference: string, source?: string): Promise<ImageTagsResponse> => {
+    const search = new URLSearchParams();
+    search.set('reference', reference);
+    if (source) search.set('source', source);
+    // Large repositories can take several paginated upstream requests; allow
+    // more time than ordinary task/API calls before aborting in the browser.
+    return request(`/images/tags?${search.toString()}`, {}, 90_000);
+  },
+
+  checkImageAvailability: (
+    reference: string,
+    tag?: string,
+  ): Promise<ImageAvailabilityResponse> => {
+    const search = new URLSearchParams();
+    search.set('reference', reference);
+    if (tag) search.set('tag', tag);
+    return request(`/images/availability?${search.toString()}`);
+  },
 
   // ── Health ────────────────────────────────────────────────────
   getHealth: (): Promise<HealthResponse> => request('/health'),

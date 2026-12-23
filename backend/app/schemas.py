@@ -65,6 +65,8 @@ class ApiLinks(BaseModel):
     llms: str = "/llms.txt"
     llms_full: str = "/llms-full.txt"
     agent_health: str = "/api/agent/health"
+    image_search: str = "/api/images/search"
+    image_sources: str = "/api/images/sources"
 
 
 class ApiDiscoveryResponse(BaseModel):

@@ -82,16 +82,190 @@ const FAILED_LOG_ENTRY = {
   error: "manifest unknown",
 };
 
+const IMAGE_SOURCES = {
+  enabled: true,
+  sources: [
+    {
+      id: "dockerhub",
+      name: "Docker Hub",
+      kind: "dockerhub",
+      registry: "docker.io",
+      description: "Docker Hub 官方仓库搜索 API",
+      builtin: true,
+      searchable: true,
+    },
+    {
+      id: "quay",
+      name: "Quay.io",
+      kind: "quay",
+      registry: "quay.io",
+      description: "Quay.io 公开仓库搜索 API",
+      builtin: true,
+      searchable: true,
+    },
+    {
+      id: "ghcr",
+      name: "GHCR",
+      kind: "ghcr",
+      registry: "ghcr.io",
+      description: "GitHub Container Registry 公开包搜索",
+      builtin: true,
+      searchable: true,
+    },
+    {
+      id: "proxy-docker-1ms",
+      name: "1ms 镜像搜索",
+      kind: "proxy",
+      registry: "docker.io",
+      description: "通过 1ms 镜像站的 Docker Search 兼容接口搜索 Docker Hub",
+      builtin: false,
+      searchable: true,
+    },
+    {
+      id: "aityp",
+      name: "渡渡鸟同步站",
+      kind: "aityp",
+      registry: "docker.aityp.com",
+      description: "渡渡鸟公开 API：检索已同步缓存的 Docker Hub / GHCR / Quay 镜像",
+      builtin: true,
+      searchable: true,
+    },
+  ],
+  mirrors: [
+    {
+      id: "docker-1ms",
+      name: "1ms 镜像加速",
+      upstream: "dockerhub",
+      registry: "docker.1ms.run",
+      scheme: "https",
+      description: "Docker Hub 代理",
+    },
+    {
+      id: "docker-daocloud",
+      name: "DaoCloud 镜像站",
+      upstream: "dockerhub",
+      registry: "docker.m.daocloud.io",
+      scheme: "https",
+      description: "Docker Hub 代理",
+    },
+  ],
+};
+
+const IMAGE_SEARCH = {
+  query: "nginx",
+  page: 1,
+  page_size: 10,
+  has_more: false,
+  sources: [
+    { id: "dockerhub", name: "Docker Hub", status: "ok", count: 1, total: 1, has_more: false, error: null, elapsed_ms: 120 },
+    { id: "quay", name: "Quay.io", status: "error", count: 0, total: null, has_more: false, error: "Quay 暂时不可用", elapsed_ms: 800 },
+    { id: "ghcr", name: "GHCR", status: "ok", count: 0, total: 0, has_more: false, error: null, elapsed_ms: 300 },
+  ],
+  results: [
+    {
+      source: "dockerhub",
+      source_name: "Docker Hub",
+      registry: "docker.io",
+      repository: "library/nginx",
+      reference: "docker.io/library/nginx",
+      name: "nginx",
+      description: "Official build of Nginx.",
+      url: "https://hub.docker.com/_/nginx",
+      official: true,
+      stars: 21450,
+      pulls: 13753555081,
+      updated_at: null,
+      latest_tag: null,
+    },
+  ],
+};
+
+const IMAGE_TAGS = {
+  reference: "docker.io/library/nginx",
+  registry: "docker.io",
+  repository: "library/nginx",
+  source: {
+    id: "docker.io",
+    name: "Docker Hub 官方",
+    kind: "upstream",
+    registry: "docker.io",
+    upstream: "dockerhub",
+    image: "docker.io/library/nginx",
+  },
+  tags: ["latest", "1.30.9", "1.30", "stable"],
+  truncated: false,
+};
+
+const IMAGE_AVAILABILITY = {
+  reference: "docker.io/library/nginx",
+  tag: "latest",
+  results: [
+    {
+      id: "docker.io",
+      name: "Docker Hub 官方",
+      kind: "upstream",
+      registry: "docker.io",
+      upstream: "dockerhub",
+      available: true,
+      status: "available",
+      image: "docker.io/library/nginx:latest",
+      latency_ms: 420,
+      digest: "sha256:direct",
+      error: null,
+    },
+    {
+      id: "docker-1ms",
+      name: "1ms 镜像加速",
+      kind: "mirror",
+      registry: "docker.1ms.run",
+      upstream: "dockerhub",
+      available: true,
+      status: "available",
+      image: "docker.1ms.run/library/nginx:latest",
+      latency_ms: 95,
+      digest: "sha256:mirror",
+      error: null,
+    },
+    {
+      id: "docker-daocloud",
+      name: "DaoCloud 镜像站",
+      kind: "mirror",
+      registry: "docker.m.daocloud.io",
+      upstream: "dockerhub",
+      available: false,
+      status: "unavailable",
+      image: "docker.m.daocloud.io/library/nginx:latest",
+      latency_ms: 180,
+      digest: null,
+      error: "镜像或标签不存在",
+    },
+  ],
+};
+
 /**
  * 用单个处理器 mock 全部 /api 请求（pattern 带 origin 前缀，
  * 避免通配符误伤 Vite 的前端源码模块请求——src 下也有 api 目录）。
  * 返回记录器：created（POST /api/tasks 请求体）、actions（动作端点 query）、
  * listQueries（GET /api/tasks 的完整 query，用于 Tabs 过滤断言）。
  */
-async function mockApi(page, { tasks = [BASE_TASK], childTasks = [], stats = BASE_STATS, logs = [LOG_ENTRY] } = {}) {
+async function mockApi(
+  page,
+  {
+    tasks = [BASE_TASK],
+    childTasks = [],
+    stats = BASE_STATS,
+    logs = [LOG_ENTRY],
+    imageSources = IMAGE_SOURCES,
+    imageSearch = IMAGE_SEARCH,
+    imageTags = IMAGE_TAGS,
+    imageAvailability = IMAGE_AVAILABILITY,
+  } = {},
+) {
   const created = [];
   const actions = [];
   const listQueries = [];
+  const imageSearchQueries = [];
+  const availabilityQueries = [];
 
   await page.route("http://localhost:3000/api/**", async (route) => {
     const req = route.request();
@@ -103,6 +277,24 @@ async function mockApi(page, { tasks = [BASE_TASK], childTasks = [], stats = BAS
 
     if (path === "/api/health") {
       return json({ status: "ok", version: "1.0.0", default_target_registry: "registry.dev.huawei.com/flash_stor" });
+    }
+    if (path === "/api/images/sources") {
+      return json(imageSources);
+    }
+    if (path === "/api/images/search") {
+      imageSearchQueries.push(url.search);
+      return json(typeof imageSearch === "function" ? await imageSearch(url) : imageSearch);
+    }
+    if (path === "/api/images/tags") {
+      return json(typeof imageTags === "function" ? await imageTags(url) : imageTags);
+    }
+    if (path === "/api/images/availability") {
+      availabilityQueries.push(url.search);
+      return json(
+        typeof imageAvailability === "function"
+          ? await imageAvailability(url)
+          : imageAvailability,
+      );
     }
     if (path === "/api/tasks/stats") {
       const running = stats.running ?? 0;
@@ -222,15 +414,23 @@ async function mockApi(page, { tasks = [BASE_TASK], childTasks = [], stats = BAS
     return json({ detail: `Not mocked: ${method} ${path}` }, 404);
   });
 
-  return { created, actions, listQueries };
+  return { created, actions, listQueries, imageSearchQueries, availabilityQueries };
 }
 
 const newTaskBtn = (page) => page.getByRole("button", { name: "新任务", exact: true });
+const imageSearchBtn = (page) => page.getByRole("button", { name: "搜索镜像", exact: true });
 const drawer = (page) => page.getByLabel("任务检查器");
 
 async function openCreateDialog(page) {
   await newTaskBtn(page).click();
   await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
+}
+
+async function openImageSearch(page) {
+  await imageSearchBtn(page).click();
+  await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "搜索镜像" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("搜索镜像仓库")).toBeVisible();
 }
 
 /** 点击首行（选中+钉住），等待抽屉滑入完成 */
@@ -1063,5 +1263,213 @@ test.describe("MirrorX Dashboard", () => {
     await page.waitForSelector('[role="row"][data-task-id]');
     await page.getByRole("button", { name: "复制任务 1 的目标镜像地址" }).first().click();
     await expect(page.getByText("复制失败，请检查浏览器剪贴板权限")).toBeVisible();
+  });
+
+  test("searches images, probes mirrors, fills the fastest source and creates a task", async ({ page }) => {
+    const { created, imageSearchQueries, availabilityQueries } = await mockApi(page);
+    await page.goto("/");
+    await page.waitForSelector('[role="row"][data-task-id]');
+
+    await openImageSearch(page);
+    await page.getByLabel("搜索镜像仓库").fill("nginx");
+    await page.getByLabel("搜索镜像仓库").press("Enter");
+
+    const nginxResult = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    await expect(nginxResult).toBeVisible();
+    await expect(nginxResult).toContainText("Official build of Nginx.");
+    await expect(nginxResult).toContainText("官方");
+    expect(imageSearchQueries.some((query) => query.includes("q=nginx"))).toBe(true);
+
+    await nginxResult.click();
+    const tagInput = page.getByLabel("标签", { exact: true });
+    await expect(tagInput).toHaveValue("latest");
+    await expect(page.getByText("已加载全部 4 个标签")).toBeVisible();
+
+    await page.getByRole("button", { name: "检测镜像源", exact: true }).click();
+    await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("可用");
+    await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("已选用");
+    await expect(page.locator('[data-availability-id="docker-daocloud"]')).toContainText("不可用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.1ms.run/library/nginx:latest");
+    expect(availabilityQueries[0]).toContain("reference=docker.io%2Flibrary%2Fnginx");
+    expect(availabilityQueries[0]).toContain("tag=latest");
+
+    // Tags and availability scroll inside the setup column; both columns keep
+    // the same top/height instead of letting the right side stretch the dialog.
+    const [resultsBox, setupBox] = await Promise.all([
+      page.getByTestId("image-search-results-column").boundingBox(),
+      page.getByTestId("image-search-setup-column").boundingBox(),
+    ]);
+    expect(resultsBox && setupBox).toBeTruthy();
+    expect(Math.round(setupBox.y)).toBe(Math.round(resultsBox.y));
+    expect(Math.round(setupBox.height)).toBe(Math.round(resultsBox.height));
+    const pickButtonBox = await page
+      .getByRole("button", { name: "填入任务表单", exact: true })
+      .boundingBox();
+    expect(pickButtonBox.y + pickButtonBox.height).toBeLessThanOrEqual(setupBox.y + setupBox.height + 1);
+
+    await page.getByRole("button", { name: "填入任务表单", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "单个任务" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByLabel("源镜像 *")).toHaveValue("docker.1ms.run/library/nginx:latest");
+    await expect(page.getByLabel("目标镜像 *")).toHaveValue(
+      "registry.dev.huawei.com/flash_stor/nginx:latest",
+    );
+
+    await page.getByRole("button", { name: "创建并入队", exact: true }).click();
+    await expect(page.getByText("任务已创建")).toBeVisible();
+    expect(created).toHaveLength(1);
+    expect(created[0].source_image).toBe("docker.1ms.run/library/nginx:latest");
+    expect(created[0].target_image).toBe("registry.dev.huawei.com/flash_stor/nginx:latest");
+    expect(created[0].task_type).toBe("once");
+  });
+
+  test("new-task search tab shows provider failures and supports changing tag and source", async ({ page }) => {
+    const availabilityForTag = (url) => {
+      const requestedTag = url.searchParams.get("tag") || "latest";
+      return {
+        ...IMAGE_AVAILABILITY,
+        tag: requestedTag,
+        results: IMAGE_AVAILABILITY.results.map((row) => ({
+          ...row,
+          image: row.image.replace(/:latest$/, `:${requestedTag}`),
+        })),
+      };
+    };
+    const { imageSearchQueries } = await mockApi(page, {
+      imageAvailability: availabilityForTag,
+      imageSearch: (url) => {
+        if (url.searchParams.get("source") === "ghcr") {
+          return {
+            ...IMAGE_SEARCH,
+            sources: IMAGE_SEARCH.sources.filter((source) => source.id === "ghcr"),
+            results: [],
+          };
+        }
+        return IMAGE_SEARCH;
+      },
+    });
+    await page.goto("/");
+    await openCreateDialog(page);
+    await page.getByRole("tab", { name: "搜索镜像" }).click();
+
+    const queryInput = page.getByLabel("搜索镜像仓库");
+    await queryInput.fill("nginx");
+    await page.getByRole("button", { name: "搜索", exact: true }).click();
+
+    await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).toBeVisible();
+    await expect(page.getByText("Docker Hub · 1", { exact: true })).toBeVisible();
+    await expect(page.getByText("部分来源失败：Quay.io（Quay 暂时不可用）")).toBeVisible();
+    expect(imageSearchQueries).toHaveLength(1);
+
+    await page.getByLabel("镜像搜索来源").click();
+    await page.getByRole("option", { name: "GHCR", exact: true }).click();
+    await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).not.toBeVisible();
+    await expect.poll(() => imageSearchQueries.length).toBe(2);
+    expect(imageSearchQueries[1]).toContain("source=ghcr");
+
+    // Return to all sources, select nginx, change the tag and pick the origin.
+    await page.getByLabel("镜像搜索来源").click();
+    await page.getByRole("option", { name: "全部来源", exact: true }).click();
+    const nginxResult = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    await expect(nginxResult).toBeVisible();
+    await nginxResult.click();
+
+    const tagInput = page.getByLabel("标签", { exact: true });
+    await expect(tagInput).toHaveValue("latest");
+    await page.getByRole("option", { name: "1.30.9", exact: true }).click();
+    await expect(tagInput).toHaveValue("1.30.9");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:1.30.9");
+
+    await page.getByRole("button", { name: "检测镜像源", exact: true }).click();
+    await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("已选用");
+    await page.locator('[data-availability-id="docker.io"]').getByRole("button", { name: "选用此源" }).click();
+    await expect(page.locator('[data-availability-id="docker.io"]')).toContainText("已选用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:1.30.9");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:1.30.9");
+
+    await page.getByRole("button", { name: "填入任务表单", exact: true }).click();
+    await expect(page.getByLabel("源镜像 *")).toHaveValue("docker.io/library/nginx:1.30.9");
+    await expect(page.getByLabel("目标镜像 *")).toHaveValue(
+      "registry.dev.huawei.com/flash_stor/nginx:1.30.9",
+    );
+  });
+
+  test("hides and disables image search when the backend disables the feature", async ({ page }) => {
+    await mockApi(page, { imageSources: { enabled: false, sources: [], mirrors: [] } });
+    await page.goto("/");
+    await page.waitForSelector('[role="row"][data-task-id]');
+
+    await expect(imageSearchBtn(page)).toBeDisabled();
+    await openCreateDialog(page);
+    await expect(page.getByRole("tab", { name: "搜索镜像" })).toHaveCount(0);
+  });
+
+  test("a slow tag response does not discard an earlier mirror probe", async ({ page }) => {
+    await mockApi(page, {
+      imageTags: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        return IMAGE_TAGS;
+      },
+    });
+    await page.goto("/");
+    await openImageSearch(page);
+    await page.getByLabel("搜索镜像仓库").fill("nginx");
+    await page.getByLabel("搜索镜像仓库").press("Enter");
+    await page.locator('[data-image-ref="docker.io/library/nginx"]').click();
+
+    // Probe immediately, before /api/images/tags has resolved.
+    await page.getByRole("button", { name: "检测镜像源", exact: true }).click();
+    await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("已选用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText(
+      "docker.1ms.run/library/nginx:latest",
+    );
+
+    // When the delayed tags arrive with the same preferred tag, keep the
+    // probe result and selection intact.
+    await expect(page.getByText("已加载全部 4 个标签")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("已选用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText(
+      "docker.1ms.run/library/nginx:latest",
+    );
+  });
+
+  test("search controls share one height and every loaded tag is shown and filterable", async ({ page }) => {
+    const manyTags = ["latest", ...Array.from({ length: 12 }, (_, index) => `v1.${index}`)];
+    await mockApi(page, {
+      imageTags: { ...IMAGE_TAGS, tags: manyTags, truncated: false },
+    });
+    await page.goto("/");
+    await openImageSearch(page);
+
+    const queryInput = page.getByLabel("搜索镜像仓库");
+    const sourceTrigger = page.getByLabel("镜像搜索来源");
+    const searchButton = page.getByRole("button", { name: "搜索", exact: true });
+    const [queryBox, sourceBox, buttonBox] = await Promise.all([
+      queryInput.boundingBox(),
+      sourceTrigger.boundingBox(),
+      searchButton.boundingBox(),
+    ]);
+    expect(queryBox && sourceBox && buttonBox).toBeTruthy();
+    const heights = [queryBox, sourceBox, buttonBox].map((box) => Math.round(box.height));
+    const tops = [queryBox, sourceBox, buttonBox].map((box) => Math.round(box.y));
+    expect(new Set(heights).size).toBe(1);
+    expect(new Set(tops).size).toBe(1);
+
+    await queryInput.fill("nginx");
+    await queryInput.press("Enter");
+    await page.locator('[data-image-ref="docker.io/library/nginx"]').click();
+    await expect(page.getByText("已加载全部 13 个标签")).toBeVisible();
+    const options = page.locator("[data-tag-value]");
+    await expect(options).toHaveCount(13);
+    await expect(page.locator('[data-tag-value="v1.11"]')).toBeAttached();
+
+    // The list is scrollable; even the last tag can be chosen directly.
+    await page.locator('[data-tag-value="v1.11"]').click();
+    await expect(page.getByLabel("标签", { exact: true })).toHaveValue("v1.11");
+
+    await page.getByLabel("筛选已加载标签").fill("v1.1");
+    await expect(options).toHaveCount(3);
+    await expect(page.getByText("匹配 3 / 共 13 个标签")).toBeVisible();
+    await page.getByLabel("筛选已加载标签").fill("");
+    await expect(options).toHaveCount(13);
   });
 });

@@ -22,6 +22,7 @@ import {
   useTasks,
 } from '@/hooks/useTasks';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useImageSources } from '@/hooks/useImageSearch';
 import type { BatchActionResponse, SyncTask, TaskFilters } from '@/types';
 
 export default function App() {
@@ -45,6 +46,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<'single' | 'batch' | 'search'>('single');
   const [editTask, setEditTask] = useState<SyncTask | null>(null);
   const [pending, setPending] = useState<{
     batch?: boolean;
@@ -90,6 +92,8 @@ export default function App() {
   );
   const tasksQuery = useTasks(listParams, hasGlobalActiveWork);
   const healthQuery = useHealth();
+  const imageSourcesQuery = useImageSources();
+  const imageSearchEnabled = imageSourcesQuery.data?.enabled !== false;
 
   const listCacheKey = JSON.stringify(listParams);
   const staleList = tasksQuery.error ? lastSuccessfulListsRef.current.get(listCacheKey) : undefined;
@@ -455,8 +459,16 @@ export default function App() {
         search={filters.search}
         onSearchChange={(search) => handleFilterChange({ ...filters, search })}
         searchRef={searchRef}
-        onCreate={() => setCreateOpen(true)}
+        onCreate={() => {
+          setCreateMode('single');
+          setCreateOpen(true);
+        }}
+        onSearchImages={() => {
+          setCreateMode('search');
+          setCreateOpen(true);
+        }}
         createDisabled={loading}
+        imageSearchDisabled={!imageSearchEnabled}
       />
 
       <main className="mx-auto flex w-full max-w-[1600px] min-h-0 flex-1 flex-col px-3 pb-3 sm:px-5 sm:pb-4">
@@ -505,7 +517,10 @@ export default function App() {
           }}
           onToggleSelectAll={toggleSelectAll}
           onBatchRun={handleBatchRun}
-          onCreateEmpty={() => setCreateOpen(true)}
+          onCreateEmpty={() => {
+            setCreateMode('single');
+            setCreateOpen(true);
+          }}
           entrance={entrance}
           page={page}
           pageSize={pageSize}
@@ -549,15 +564,19 @@ export default function App() {
       <TaskFormDialog
         open={createOpen || !!editTask}
         task={editTask}
+        initialMode={createMode}
+        imageSearchEnabled={imageSearchEnabled}
         onOpenChange={(open) => {
           if (!open) {
             setCreateOpen(false);
             setEditTask(null);
+            setCreateMode('single');
           }
         }}
         onSaved={() => {
           setCreateOpen(false);
           setEditTask(null);
+          setCreateMode('single');
         }}
       />
 

@@ -210,6 +210,10 @@ Registry credentials in `auth.json` are only used for outbound skopeo access.
             "description": "Simplified image import and status polling for automation and AI agents.",
         },
         {
+            "name": "image-search",
+            "description": "Search Docker Hub, Quay, GHCR and configured registries; list tags and probe proxy mirrors.",
+        },
+        {
             "name": "system",
             "description": "Service discovery, liveness, and dependency readiness.",
         },
@@ -322,9 +326,11 @@ async def generic_exception_handler(request: Request, exc: Exception):
 
 from app.features.tasks.controller import router as tasks_router  # noqa: E402
 from app.api.agent import router as agent_router  # noqa: E402
+from app.features.images.controller import router as images_router  # noqa: E402
 
 app.include_router(tasks_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
+app.include_router(images_router, prefix="/api")
 
 
 @app.get(

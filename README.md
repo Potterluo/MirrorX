@@ -13,6 +13,7 @@
 - **任务队列**：3 并发、FIFO 排队、批量运行/删除/取消、防堆积门控、重启自动恢复
 - **慢链接可靠**：单次 attempt 总超时、可选不活动超时、推送前预检（秒级鉴权失败）、skopeo 断点续传、进程组级取消、多网卡出口代理（`--src-proxy`/`--dest-proxy`）
 - **可观测**：SSE 实时日志流、最近执行历史、事件循环看门狗、`/api/ready` 暴露 skopeo 版本、失败 Webhook 通知
+- **镜像搜索**：聚合搜索 Docker Hub / Quay / GHCR、1ms / 轩辕 / 渡渡鸟镜像站及已配置的 Registry v2；分页拉取完整标签列表（安全上限 3000），按标签并发探测官方源与代理镜像站是否已有镜像，选用可用来源后一键带入同步任务
 - **Web 控制台**：单页任务台账与抽屉式检查器（元数据、历史执行、实时终端）、仓库子任务视图、批量操作、暗/亮主题及 `j/k`、`Enter`、`Esc` 键盘导航；React 19 + TypeScript + shadcn/ui
 
 ## 架构
@@ -102,12 +103,38 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `DEFAULT_TARGET_REGISTRY` | `registry.example.com/your-project` | 默认目标仓库前缀（新建任务表单与 Agent API 兜底，经 `/api/health` 下发到 UI） |
 | `DEFAULT_RETRY_COUNT` | `3` | 应用层重试次数（skopeo 1.15+ 另有内置重试） |
 | `REGISTRY_AUTH_FILE` | `/etc/skopeo/auth.json` | registry 凭据文件路径 |
+| `IMAGE_SEARCH_ENABLED` | `true` | 启用镜像搜索 API 与 Web 搜索入口 |
+| `IMAGE_SEARCH_TIMEOUT` | `8` | 单次搜索 / 标签分页 / 镜像源探测请求的超时（秒，各源并发；标签页由前端允许最长 90 秒） |
+| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启 `/v1/search` 代理搜索） |
+| `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
 | `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
 
 完整列表见 [`backend/app/config.py`](backend/app/config.py)；网络路径调优
 （hostAliases、出口代理）见 [`docs/RELIABILITY.md`](docs/RELIABILITY.md)。
+
+镜像搜索来源包括：官方目录搜索（Docker Hub / Quay / GHCR）、**1ms 镜像搜索**、**轩辕镜像搜索**
+（两者的 Docker Search 兼容 `/v1/search` 接口）、**渡渡鸟同步站**（`docker.aityp.com` 公共缓存索引 API）
+以及自定义 Registry v2 目录。不同来源返回的同一仓库引用会去重；代理搜索在官方 Docker Hub 接口
+不可达时仍可提供结果。`gh-proxy.com/docker` 只提供拉取路径前缀代理，没有搜索接口，因此未作为搜索源。
+
+未实现搜索接口的代理站仍可用于**镜像源可用性探测**：选中镜像和标签后，MirrorX 并发发起 manifest
+HEAD 探测，展示官方源与已配置代理站的可用性和延迟。内置代理站列表会随公共站点变化而调整；
+代理站由服务端环境变量配置（不接受 API 传入任意地址，避免 SSRF），可通过 `IMAGE_SEARCH_MIRRORS`
+覆盖为自己的稳定代理站并可选开启代理搜索，例如：
+
+```bash
+# 空=内置列表；none=关闭代理站探测；JSON 数组=完全自定义
+export IMAGE_SEARCH_MIRRORS='[{"id":"my-hub","name":"内部 Docker Hub 代理","upstream":"dockerhub","registry":"mirror.internal:5000","search":true,"search_registry":"search.internal:5000","search_name":"内部镜像搜索"}]'
+# 额外的可搜索 Registry v2（如 Harbor）；凭据从 REGISTRY_AUTH_FILE 读取
+export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"内部 Harbor","registry":"harbor.example.com","tls_verify":true}]'
+```
+
+`upstream` 仅支持 `dockerhub`、`quay`、`ghcr`；镜像站探测会并发请求官方源与该 upstream 下的全部
+代理站。标签列表通过 Registry v2 / Docker Hub 标签 API 分页拉取到完整（最多 3000 个），
+前端可滚动查看与筛选全部已加载标签。接口与自动化语义见 [`frontend/public/llms-full.txt`](frontend/public/llms-full.txt) 的
+“Image search and mirror probing” 一节。
 
 ## 开发
 

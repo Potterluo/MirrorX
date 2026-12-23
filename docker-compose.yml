@@ -24,6 +24,13 @@ services:
       - SYNC_INACTIVITY_TIMEOUT=0
       - TZ=Asia/Shanghai
       - REGISTRY_AUTH_FILE=/etc/skopeo/auth.json
+      # Image search: Docker Hub / Quay / GHCR / configured Registry v2.
+      - IMAGE_SEARCH_ENABLED=true
+      - IMAGE_SEARCH_TIMEOUT=8
+      # Empty = built-in proxies; none disables mirror probing; JSON array overrides.
+      - IMAGE_SEARCH_MIRRORS=
+      # Extra searchable Registry v2 catalogs (JSON array), e.g. Harbor via /_catalog.
+      - IMAGE_SEARCH_REGISTRIES=
       # skopeo global --debug (verbose; enable only while diagnosing)
       - SKOPEO_DEBUG=0
       # 多网卡出口：按 registry 指定 skopeo 代理（skopeo 1.14+，留空禁用）

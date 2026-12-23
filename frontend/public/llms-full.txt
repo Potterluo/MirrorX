@@ -40,7 +40,9 @@ Typical response:
     "openapi": "/openapi.json",
     "llms": "/llms.txt",
     "llms_full": "/llms-full.txt",
-    "agent_health": "/api/agent/health"
+    "agent_health": "/api/agent/health",
+    "image_search": "/api/images/search",
+    "image_sources": "/api/images/sources"
   }
 }
 ```
@@ -299,6 +301,62 @@ The default task list hides children and returns only top-level tasks. Parent ta
 
 List filters are `status`, `last_status`, `task_type`, `search`, and `parent_id`, plus `skip` and `limit`. `task_type` accepts comma-separated values such as `scheduled,repo`. `search` matches source/target image or repository fields. Action responses usually contain `message`, `task_id`, and optionally `log_id`; their HTTP success is not a copy result.
 
+## 6.1 Image search and mirror probing
+
+MirrorX can search public image catalogs and help choose an accessible source before creating a sync task. The Web UI exposes this in the top-bar **搜索镜像** button and as the **搜索镜像** tab of the new-task dialog. The APIs below are read-only: they never create, queue, or modify sync tasks. Picking a result in the UI only prefills the task form; create the task through `POST /api/tasks` as usual.
+
+| Method and path | Behavior |
+|---|---|
+| `GET /api/images/sources` | Effective search providers and configured proxy mirrors; `enabled=false` when `IMAGE_SEARCH_ENABLED=false` |
+| `GET /api/images/search?q=...&source=...&page=1&page_size=12` | Search repositories across enabled providers |
+| `GET /api/images/tags?reference=...&source=...` | List tags for a repository (optional location id chooses an explicit origin/mirror) |
+| `GET /api/images/availability?reference=...&tag=latest` | Concurrently probe the manifest on the origin and every configured mirror for that upstream |
+
+```bash
+curl -sS --get "$MIRRORX_URL/api/images/search" \
+  --data-urlencode 'q=nginx' --data-urlencode 'source=dockerhub' --data-urlencode 'page_size=5'
+curl -sS --get "$MIRRORX_URL/api/images/availability" \
+  --data-urlencode 'reference=docker.io/library/nginx' --data-urlencode 'tag=latest'
+```
+
+Search semantics:
+
+- `q` is required (1–128 characters); a missing `q` is a FastAPI 422 `detail` response. `page` is 1–100 and `page_size` is 1–50. `source` is an optional provider id or comma-separated provider ids; omitted or `all` selects every enabled provider.
+- Built-in provider ids are `dockerhub`, `quay`, `ghcr`, and `aityp` (渡渡鸟同步站 cached-index API), plus `proxy-<mirror-id>` for configured Docker Hub mirrors opted into proxy search. With the default mirror list the proxy ids are `proxy-docker-1ms` and `proxy-docker-xuanyuan` (the `/v1/search` endpoints of 1ms and 轩辕镜像). Extra Registry v2 providers configured through `IMAGE_SEARCH_REGISTRIES` have ids of the form `registry-<id>` and search a Registry v2 `/_catalog` with the query filtering repository paths.
+- Each selected provider is queried concurrently with the same `page` and `page_size`. `results` interleaves the providers' equal-rank items, so a multi-source page can contain up to `page_size × selected_providers` items; inspect each entry in `sources[]` for its own `count`, `total`, `has_more`, `error`, and `elapsed_ms`. A failure in one provider is reported as `sources[].status="error"` and does not fail the whole response. A repository reference returned by multiple providers is kept once, owned by the first surviving provider in provider order; this removes duplicates when Docker Hub and proxy search providers both succeed, while proxy results remain available if the official Docker Hub request fails.
+- Result items contain a repository reference without a tag (for example `docker.io/library/nginx` or `ghcr.io/astral-sh/uv`) and provider metadata (`official`, `stars`, `pulls`, `latest_tag`, `url`). Quay has no official/stars/pull totals in its public search API, so those fields are `null`/`false`.
+- Docker Hub uses its public v2 repository search/tags APIs. Quay uses `/api/v1/find/repositories`. GHCR has no public registry search API, so MirrorX parses GitHub's public package-search page (`type=registrypackages`) and keeps container packages only; this web endpoint is best-effort and may be rate-limited or change format. Use `owner:org-name` / `org:...` style qualifiers supported by GitHub package search to narrow GHCR results. Operators who need guaranteed GHCR discovery should not depend on this public web search.
+- `aityp` queries `https://docker.aityp.com/api/v1/image` (free public API, no key), filters records to Docker Hub / GHCR / Quay, groups cached `image:tag` records by repository, and exposes the preferred cached tag via `latest_tag`. It covers only images cached by that service (at most 50 matching records per upstream request) and is best-effort. Proxy providers call `https://<search-host>/v1/search?q=...&n=...&page=...` and return Docker-Hub-shaped results. `gh-proxy.com/docker` is a pull-time path-prefix proxy without a search API and is not used as a search provider.
+- Failed provider errors are included per source; the endpoint returns HTTP 200 even when some or all providers failed, so always inspect `sources[].status` as well as `results`.
+
+Tags and availability:
+
+- `GET /api/images/tags?reference=<repo>[&source=<location-id>]` accepts Docker Hub short names (`nginx`), canonical references (`docker.io/library/nginx`), and references using a configured mirror host; the optional trailing `:tag` is ignored. Tags are paginated to completion: Docker Hub's tags API is read in pages (100 per page, `ordering=last_updated`) and Registry v2 `/tags/list` responses follow same-origin `Link` headers. Up to **3000** tags are returned per request; `truncated=true` is set only when the registry reports more tags than this safety cap. Tags are deduplicated, with `latest` first and then natural version descending order. The Web UI renders every loaded tag in a scrollable, filterable tag list while still accepting a manually typed tag. Without `source`, the backend prefers Docker Hub's tags API for Docker Hub repositories and otherwise falls back concurrently through the origin and configured mirrors until a source returns tags. Proxy mirrors that return `name="disable-list-tags"` are skipped as tag sources but can still be checked via manifest probe.
+- `GET /api/images/availability?reference=<repo>&tag=<tag>` defaults `tag` to `latest`. Only registries enabled in MirrorX configuration are contacted; an arbitrary registry host is rejected with `UNSUPPORTED_IMAGE_REGISTRY`. The response `results[]` contains one entry per origin/mirror candidate: `id`, `name`, `kind` (`upstream` or `mirror`), `registry`, `available`, `status` (`available`/`unavailable`/`error`), `image` (full pull reference with tag), `latency_ms`, `digest`, and `error`.
+- `available=true` means a manifest was found. Explicit absence, missing tag, authentication refusal, or rate limiting is `available=false` / `status="unavailable"`. Timeouts, connection failures, or 5xx responses are `available=null` / `status="error"` and must not be interpreted as the image being absent.
+- Many proxy mirrors only proxy pull/tag traffic, while some also implement Docker Search-compatible `/v1/search` (1ms, 轩辕镜像) and are exposed as proxy search providers when the mirror entry opts in with `search: true` (or `search_registry`). A proxy without search support still appears in the availability probe. `gh-proxy.com/docker` is a path-prefix pull proxy; it is not a catalog search source. The built-in public mirror list is a convenience and can change. `GET /api/images/sources` is the source of truth for the current mirror and proxy-search lists.
+- Mirror probing uses manifest `HEAD` (falling back to `GET` when a proxy rejects `HEAD` with 405) and handles anonymous Bearer token negotiation as well as Basic credentials from `REGISTRY_AUTH_FILE`. If `IMAGE_SEARCH_TIMEOUT` (default 8 seconds) is reached, that candidate is reported as `error`.
+
+Image search configuration is operator-only via environment variables:
+
+| Variable | Default | Semantics |
+|---|---|---|
+| `IMAGE_SEARCH_ENABLED` | `true` | `false` hides/disables the Web entry and makes search/tags/availability return HTTP 503 `IMAGE_SEARCH_DISABLED`; `/api/images/sources` still returns `enabled=false` |
+| `IMAGE_SEARCH_TIMEOUT` | `8` | Per-request/per-page/per-probe timeout in seconds; providers, probe candidates, and Docker Hub tag pages run concurrently. Tag listing may make several paginated requests; the Web client allows up to 90 seconds for this endpoint |
+| `IMAGE_SEARCH_MIRRORS` | empty | Empty = built-in public proxy list; `none` = disable mirror probing and proxy-search providers; or a JSON array overriding the list. Entry fields: `id`, `name`, `upstream` (`dockerhub`/`quay`/`ghcr`), `registry`, optional `scheme`, `description`; for Docker Hub mirrors optional `search` (bool), `search_registry` (search host if different; setting it implies search) and `search_name` |
+| `IMAGE_SEARCH_REGISTRIES` | empty | JSON array of extra Registry v2 catalogs searchable through `/_catalog`. Fields: `id`, `name`, `registry`, optional `scheme`, `tls_verify`, `description`. Provider id becomes `registry-<id>`; credentials are read from `REGISTRY_AUTH_FILE` |
+
+Example custom mirror and custom registry configuration:
+
+```bash
+export IMAGE_SEARCH_MIRRORS='[{"id":"my-hub","name":"Internal Docker Hub proxy","upstream":"dockerhub","registry":"mirror.internal:5000","scheme":"https","search":true,"search_registry":"search.internal:5000","search_name":"Internal search"}]'
+export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"Internal Harbor","registry":"harbor.example.com","tls_verify":true}]'
+```
+
+Mirror, proxy-search, and custom registry targets are never accepted from request parameters; only configured locations can be probed. Custom registry catalogs are cached in-process for 60 seconds. `IMAGE_SEARCH_TIMEOUT` does not change normal sync timeouts.
+
+Skopeo capabilities: Skopeo has **no** image/registry search command. It does provide `skopeo list-tags docker://<repository>` to list tags of a known repository (MirrorX's repo-sync discovery already uses it) and `skopeo inspect` for manifest/config metadata. The image-search tags endpoint intentionally uses Registry v2 HTTP pagination directly, so it works without a local `skopeo` binary and can return all tags up to the safety cap. `aityp` and proxy search are best-effort third-party services; failures are isolated per source.
+
 ### Sync progress (`sync_progress`)
 
 While an image task is running, `GET /api/tasks` and `GET /api/tasks/{id}` may carry a `sync_progress` object:
@@ -426,7 +484,7 @@ Domain errors, unexpected server errors, and generated rate-limit responses use:
 }
 ```
 
-Common codes include `TASK_NOT_FOUND`, `INVALID_CRON`, `TASK_ALREADY_PAUSED`, `TASK_ALREADY_ACTIVE`, `TASK_CANNOT_RUN`, `VALIDATION_ERROR`, `RATE_LIMITED`, and `INTERNAL_ERROR`. Synchronization failures normally appear in task/log state after asynchronous execution rather than as an error from the original queue request.
+Common codes include `TASK_NOT_FOUND`, `INVALID_CRON`, `TASK_ALREADY_PAUSED`, `TASK_ALREADY_ACTIVE`, `TASK_CANNOT_RUN`, `VALIDATION_ERROR`, `RATE_LIMITED`, and `INTERNAL_ERROR`. Image search adds `IMAGE_SEARCH_DISABLED` (503), `INVALID_IMAGE_SEARCH_SOURCE` (400), `INVALID_SEARCH_QUERY` (400), `INVALID_SEARCH_PAGE` / `INVALID_SEARCH_PAGE_SIZE` (400), `INVALID_IMAGE_REFERENCE` (400), `INVALID_IMAGE_TAG` (400), `UNSUPPORTED_IMAGE_REGISTRY` (400), `INVALID_IMAGE_SOURCE` (400), and `IMAGE_TAGS_UNAVAILABLE` (502). Synchronization failures normally appear in task/log state after asynchronous execution rather than as an error from the original queue request.
 
 ### FastAPI `detail` responses
 

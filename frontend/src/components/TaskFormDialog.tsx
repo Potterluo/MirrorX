@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { CheckIcon } from 'lucide-react';
 
 import { apiClient } from '@/api/client';
+import { ImageSearchPanel } from '@/components/ImageSearchPanel';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -99,14 +100,18 @@ export function TaskFormDialog({
   onOpenChange,
   task,
   onSaved,
+  initialMode = 'single',
+  imageSearchEnabled = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   task: SyncTask | null;
   onSaved: () => void;
+  initialMode?: 'single' | 'batch' | 'search';
+  imageSearchEnabled?: boolean;
 }) {
   const isEdit = !!task;
-  const [mode, setMode] = useState<'single' | 'batch'>('single');
+  const [mode, setMode] = useState<'single' | 'batch' | 'search'>('single');
   const [selectedType, setSelectedType] = useState<TaskType>('once');
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [batchText, setBatchText] = useState('');
@@ -133,7 +138,7 @@ export function TaskFormDialog({
   // 每次打开时重置状态（新建 / 编辑复用同一对话框）
   useEffect(() => {
     if (!open) return;
-    setMode('single');
+    setMode(!task && initialMode ? initialMode : 'single');
     setErrors({});
     setSaving(false);
     setCronPreview(null);
@@ -158,7 +163,7 @@ export function TaskFormDialog({
       setForm(DEFAULT_FORM);
       setSelectedType('once');
     }
-  }, [open, task, defaultRegistry]);
+  }, [open, task, defaultRegistry, initialMode]);
 
   useEffect(() => {
     if (errors._form) errorSummaryRef.current?.focus();
@@ -231,6 +236,7 @@ export function TaskFormDialog({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (mode === 'search') return;
     if (!validate()) return;
     setSaving(true);
     try {
@@ -305,11 +311,18 @@ export function TaskFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className={cn(
+          'max-h-[90dvh] overflow-y-auto',
+          mode === 'search' && !isEdit ? 'sm:max-w-5xl' : 'sm:max-w-2xl',
+        )}
+      >
         <DialogHeader>
           <DialogTitle>{isEdit ? '编辑任务' : '新建同步任务'}</DialogTitle>
           <DialogDescription>
-            配置镜像路由、调度策略与 TLS 校验；活动的一次性任务创建后会自动入队。
+            {mode === 'search' && !isEdit
+              ? '搜索 Docker Hub、Quay、GHCR 与已配置 Registry，检测代理镜像源后直接把镜像带入任务表单。'
+              : '配置镜像路由、调度策略与 TLS 校验；活动的一次性任务创建后会自动入队。'}
           </DialogDescription>
         </DialogHeader>
 
@@ -329,7 +342,7 @@ export function TaskFormDialog({
           {!isEdit && (
             <Tabs
               value={mode}
-              onValueChange={(v) => setMode(v as 'single' | 'batch')}
+              onValueChange={(v) => setMode(v as 'single' | 'batch' | 'search')}
             >
               <TabsList className="w-full">
                 <TabsTrigger value="single" className="flex-1">
@@ -338,6 +351,11 @@ export function TaskFormDialog({
                 <TabsTrigger value="batch" className="flex-1">
                   批量导入
                 </TabsTrigger>
+                {imageSearchEnabled ? (
+                  <TabsTrigger value="search" className="flex-1">
+                    搜索镜像
+                  </TabsTrigger>
+                ) : null}
               </TabsList>
             </Tabs>
           )}
@@ -679,18 +697,37 @@ export function TaskFormDialog({
             </>
           )}
 
-          <DialogFooter className="sticky bottom-0 z-10 mt-2 bg-popover">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => onOpenChange(false)}
-            >
-              取消
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? '保存中...' : submitLabel}
-            </Button>
-          </DialogFooter>
+          {mode === 'search' && !isEdit && (
+            <ImageSearchPanel
+              onPick={(image) => {
+                setForm((prev) => ({ ...prev, source_image: image }));
+                setUserEditedTarget(false);
+                setErrors({});
+                setSelectedType('once');
+                setMode('single');
+                requestAnimationFrame(() => {
+                  formRef.current
+                    ?.querySelector<HTMLInputElement>('#task-source-image')
+                    ?.focus();
+                });
+              }}
+            />
+          )}
+
+          {!(mode === 'search' && !isEdit) && (
+            <DialogFooter className="sticky bottom-0 z-10 mt-2 bg-popover">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => onOpenChange(false)}
+              >
+                取消
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? '保存中...' : submitLabel}
+              </Button>
+            </DialogFooter>
+          )}
         </form>
       </DialogContent>
     </Dialog>

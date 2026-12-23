@@ -194,6 +194,120 @@ export interface CronDescribeResponse {
   description: string;
 }
 
+// ── Image Search ──────────────────────────────────────────────
+
+export type ImageSourceKind =
+  | 'dockerhub'
+  | 'quay'
+  | 'ghcr'
+  | 'registry'
+  | 'aityp'
+  | 'proxy';
+export type ImageMirrorUpstream = 'dockerhub' | 'quay' | 'ghcr';
+
+export interface ImageSourceInfo {
+  id: string;
+  name: string;
+  kind: ImageSourceKind;
+  registry: string;
+  description: string;
+  builtin: boolean;
+  searchable: boolean;
+}
+
+export interface ImageMirrorInfo {
+  id: string;
+  name: string;
+  upstream: ImageMirrorUpstream;
+  registry: string;
+  scheme: string;
+  description: string;
+}
+
+/** Response of GET /api/images/sources. */
+export interface ImageSearchSourcesResponse {
+  enabled: boolean;
+  sources: ImageSourceInfo[];
+  mirrors: ImageMirrorInfo[];
+}
+
+export interface ImageSearchItem {
+  source: string;
+  source_name: string;
+  registry: string;
+  repository: string;
+  reference: string;
+  name: string;
+  description: string;
+  url: string;
+  official: boolean;
+  stars: number | null;
+  pulls: number | null;
+  updated_at: string | null;
+  latest_tag: string | null;
+}
+
+export interface ImageSearchSourceStatus {
+  id: string;
+  name: string;
+  status: 'ok' | 'error';
+  count: number;
+  total: number | null;
+  has_more: boolean;
+  error: string | null;
+  elapsed_ms: number;
+}
+
+/** Response of GET /api/images/search. */
+export interface ImageSearchResponse {
+  query: string;
+  page: number;
+  page_size: number;
+  results: ImageSearchItem[];
+  sources: ImageSearchSourceStatus[];
+  has_more: boolean;
+}
+
+export interface ImageLocationInfo {
+  id: string;
+  name: string;
+  kind: 'upstream' | 'mirror';
+  registry: string;
+  upstream: string;
+  image: string;
+}
+
+/** Response of GET /api/images/tags. */
+export interface ImageTagsResponse {
+  reference: string;
+  registry: string;
+  repository: string;
+  source: ImageLocationInfo;
+  tags: string[];
+  truncated: boolean;
+}
+
+export interface ImageAvailabilitySource {
+  id: string;
+  name: string;
+  kind: 'upstream' | 'mirror';
+  registry: string;
+  upstream: string;
+  available: boolean | null;
+  status: 'available' | 'unavailable' | 'error';
+  image: string;
+  latency_ms: number | null;
+  digest: string | null;
+  error: string | null;
+}
+
+/** Response of GET /api/images/availability. */
+export interface ImageAvailabilityResponse {
+  reference: string;
+  tag: string;
+  results: ImageAvailabilitySource[];
+}
+
 export interface ApiErrorResponse {
   error: {
     code: string;

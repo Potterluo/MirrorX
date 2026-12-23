@@ -73,6 +73,26 @@ class Settings(BaseSettings):
     # Registry authentication (mounted as files in K8s secrets)
     REGISTRY_AUTH_FILE: str = "/etc/skopeo/auth.json"
 
+    # Image search (Docker Hub / Quay / GHCR / configured registries)
+    IMAGE_SEARCH_ENABLED: bool = True
+    # Per-request timeout in seconds for search APIs, tag listing and
+    # mirror availability probes. Providers/probes run concurrently; tag
+    # listing paginates until complete (up to the shared safety cap).
+    IMAGE_SEARCH_TIMEOUT: float = 8.0
+    # Empty = built-in mirror list (see features/images/config.py).
+    # Set to "none" to disable mirror probing, or provide a JSON array of
+    # {"id": "...", "name": "...", "upstream": "dockerhub|quay|ghcr",
+    #  "registry": "mirror.example.com", "scheme": "https",
+    #  "search": true, "search_registry": "search.example.com",
+    #  "search_name": "My Search"}. Optional "search" fields opt a Docker Hub
+    #  mirror into Docker Search-compatible proxy search via /v1/search.
+    IMAGE_SEARCH_MIRRORS: str = ""
+    # JSON array of extra Registry v2 searchable catalogs, e.g.
+    # [{"id": "harbor", "name": "Internal Harbor",
+    #   "registry": "harbor.example.com", "scheme": "https"}]
+    # Optional fields: "tls_verify" (default true), "description".
+    IMAGE_SEARCH_REGISTRIES: str = ""
+
     # Server
     HOST: str = "0.0.0.0"
     PORT: int = 8000

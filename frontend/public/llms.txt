@@ -15,6 +15,8 @@ MirrorX exposes an unauthenticated management API. Deploy it only behind a trust
 - [Swagger UI](/docs): interactive API explorer.
 - [ReDoc](/redoc): readable API reference.
 - [Agent health and capacity](/api/agent/health): default target, concurrency, running count, and queued count.
+- [Image search API](/api/images/search?q=nginx): search Docker Hub, Quay, GHCR, and configured registries; proxy availability is probed separately.
+- [Image search sources](/api/images/sources): effective search providers and configured proxy mirrors.
 - [Liveness](/api/health): process health.
 - [Readiness](/api/ready): database, scheduler, and skopeo checks.
 

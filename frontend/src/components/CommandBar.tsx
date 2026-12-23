@@ -10,6 +10,7 @@ import {
   FileTextIcon,
   MonitorIcon,
   MoonIcon,
+  PackageIcon,
   PlusIcon,
   SearchIcon,
   SunIcon,
@@ -37,14 +38,18 @@ export function CommandBar({
   onSearchChange,
   searchRef,
   onCreate,
+  onSearchImages,
   createDisabled,
+  imageSearchDisabled,
 }: {
   version?: string;
   search: string;
   onSearchChange: (value: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
   onCreate: () => void;
+  onSearchImages?: () => void;
   createDisabled?: boolean;
+  imageSearchDisabled?: boolean;
 }) {
   const { theme, resolvedTheme, setTheme } = useTheme();
 
@@ -169,6 +174,25 @@ export function CommandBar({
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {onSearchImages ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 px-3"
+              onClick={onSearchImages}
+              disabled={imageSearchDisabled}
+              aria-label="搜索镜像"
+              title={
+                imageSearchDisabled
+                  ? '当前实例未启用镜像搜索'
+                  : '搜索 Docker Hub、Quay、GHCR 与代理镜像源'
+              }
+            >
+              <PackageIcon data-icon="inline-start" />
+              <span className="hidden sm:inline">搜索镜像</span>
+            </Button>
+          ) : null}
 
           <Button
             size="sm"

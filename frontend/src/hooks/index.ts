@@ -2,3 +2,4 @@
 
 export * from './useTasks';
 export * from './useDebouncedValue';
+export * from './useImageSearch';
