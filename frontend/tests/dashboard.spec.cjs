@@ -1323,7 +1323,7 @@ test.describe("MirrorX Dashboard", () => {
     expect(created[0].task_type).toBe("once");
   });
 
-  test("new-task search tab hides failed providers and supports changing tag and source", async ({ page }) => {
+  test("new-task search tab hides failed providers and filters sources locally without pagination", async ({ page }) => {
     const availabilityForTag = (url) => {
       const requestedTag = url.searchParams.get("tag") || "latest";
       return {
@@ -1335,18 +1335,42 @@ test.describe("MirrorX Dashboard", () => {
         })),
       };
     };
+    const multiSourceSearch = {
+      ...IMAGE_SEARCH,
+      page_size: 50,
+      sources: [
+        { id: "dockerhub", name: "Docker Hub", status: "ok", count: 1, total: 1, has_more: false, error: null, elapsed_ms: 120 },
+        { id: "quay", name: "Quay.io", status: "error", count: 0, total: null, has_more: false, error: "Quay 暂时不可用", elapsed_ms: 800 },
+        { id: "ghcr", name: "GHCR", status: "ok", count: 1, total: 1, has_more: false, error: null, elapsed_ms: 300 },
+        { id: "proxy-docker-1ms", name: "1ms 镜像搜索", status: "ok", count: 1, total: 1, has_more: false, error: null, elapsed_ms: 150 },
+      ],
+      results: [
+        IMAGE_SEARCH.results[0],
+        {
+          source: "ghcr",
+          source_name: "GHCR",
+          registry: "ghcr.io",
+          repository: "example/nginx",
+          reference: "ghcr.io/example/nginx",
+          name: "nginx",
+          description: "GHCR nginx image.",
+          url: "https://github.com/example/nginx/pkgs/container/nginx",
+          official: false,
+          stars: 5,
+          pulls: null,
+          updated_at: null,
+          latest_tag: null,
+        },
+        {
+          ...IMAGE_SEARCH.results[0],
+          source: "proxy-docker-1ms",
+          source_name: "1ms 镜像搜索",
+        },
+      ],
+    };
     const { imageSearchQueries } = await mockApi(page, {
       imageAvailability: availabilityForTag,
-      imageSearch: (url) => {
-        if (url.searchParams.get("source") === "ghcr") {
-          return {
-            ...IMAGE_SEARCH,
-            sources: IMAGE_SEARCH.sources.filter((source) => source.id === "ghcr"),
-            results: [],
-          };
-        }
-        return IMAGE_SEARCH;
-      },
+      imageSearch: multiSourceSearch,
     });
     await page.goto("/");
     await openCreateDialog(page);
@@ -1356,24 +1380,53 @@ test.describe("MirrorX Dashboard", () => {
     await queryInput.fill("nginx");
     await page.getByRole("button", { name: "搜索", exact: true }).click();
 
-    await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).toBeVisible();
-    await expect(page.getByText("Docker Hub · 1", { exact: true })).toBeVisible();
+    const nginxResult = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    const ghcrResult = page.locator('[data-image-ref="ghcr.io/example/nginx"]');
+    await expect(nginxResult).toBeVisible();
+    await expect(ghcrResult).toBeVisible();
+    const allSourcesTab = page.getByRole("tab", { name: /全部来源/ });
+    const ghcrTab = page.getByRole("tab", { name: /^GHCR/ });
+    const oneMsTab = page.getByRole("tab", { name: /^1ms 镜像搜索/ });
+    await expect(allSourcesTab).toHaveAttribute("aria-selected", "true");
+    await expect(allSourcesTab).toContainText("2");
+    await expect(ghcrTab).toBeVisible();
+    await expect(oneMsTab).toBeVisible();
+    // "全部来源" deduplicates the same repository fetched from Docker Hub and
+    // the 1ms proxy; each provider tab keeps its own bucket.
+    await expect(nginxResult).toHaveCount(1);
     await expect(page.getByText(/部分来源失败/)).toHaveCount(0);
     await expect(page.getByText("Quay 暂时不可用")).toHaveCount(0);
     await expect(page.getByText("Quay.io · 失败")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /上一页|下一页/ })).toHaveCount(0);
+    await expect(page.getByText(/各来源独立分页/)).toHaveCount(0);
+    expect(imageSearchQueries).toHaveLength(1);
+    expect(imageSearchQueries[0]).toContain("page=1");
+    expect(imageSearchQueries[0]).toContain("page_size=50");
+    expect(imageSearchQueries[0]).toContain("dedupe=false");
+    expect(imageSearchQueries[0]).not.toContain("source=");
+
+    // Switching source tabs filters the already-loaded results locally; no
+    // additional backend search request is made.
+    await ghcrTab.click();
+    await expect(ghcrTab).toHaveAttribute("aria-selected", "true");
+    await expect(nginxResult).not.toBeVisible();
+    await expect(ghcrResult).toBeVisible();
     expect(imageSearchQueries).toHaveLength(1);
 
-    await page.getByLabel("镜像搜索来源").click();
-    await page.getByRole("option", { name: "GHCR", exact: true }).click();
-    await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).not.toBeVisible();
-    await expect.poll(() => imageSearchQueries.length).toBe(2);
-    expect(imageSearchQueries[1]).toContain("source=ghcr");
+    await oneMsTab.click();
+    await expect(oneMsTab).toHaveAttribute("aria-selected", "true");
+    await expect(ghcrResult).not.toBeVisible();
+    await expect(nginxResult).toHaveCount(1);
+    await expect(nginxResult).toContainText("1ms 镜像搜索");
+    await expect(nginxResult).not.toContainText("Docker Hub");
+    expect(imageSearchQueries).toHaveLength(1);
 
     // Return to all sources, select nginx, change the tag and pick the origin.
-    await page.getByLabel("镜像搜索来源").click();
-    await page.getByRole("option", { name: "全部来源", exact: true }).click();
-    const nginxResult = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    await allSourcesTab.click();
+    await expect(allSourcesTab).toHaveAttribute("aria-selected", "true");
+    await expect(ghcrResult).toBeVisible();
     await expect(nginxResult).toBeVisible();
+    expect(imageSearchQueries).toHaveLength(1);
     await nginxResult.click();
 
     const tagInput = page.getByLabel("标签", { exact: true });
@@ -1444,16 +1497,15 @@ test.describe("MirrorX Dashboard", () => {
     await openImageSearch(page);
 
     const queryInput = page.getByLabel("搜索镜像仓库");
-    const sourceTrigger = page.getByLabel("镜像搜索来源");
     const searchButton = page.getByRole("button", { name: "搜索", exact: true });
-    const [queryBox, sourceBox, buttonBox] = await Promise.all([
+    await expect(page.getByLabel("镜像搜索来源")).toHaveCount(0);
+    const [queryBox, buttonBox] = await Promise.all([
       queryInput.boundingBox(),
-      sourceTrigger.boundingBox(),
       searchButton.boundingBox(),
     ]);
-    expect(queryBox && sourceBox && buttonBox).toBeTruthy();
-    const heights = [queryBox, sourceBox, buttonBox].map((box) => Math.round(box.height));
-    const tops = [queryBox, sourceBox, buttonBox].map((box) => Math.round(box.y));
+    expect(queryBox && buttonBox).toBeTruthy();
+    const heights = [queryBox, buttonBox].map((box) => Math.round(box.height));
+    const tops = [queryBox, buttonBox].map((box) => Math.round(box.y));
     expect(new Set(heights).size).toBe(1);
     expect(new Set(tops).size).toBe(1);
 

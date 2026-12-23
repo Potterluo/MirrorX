@@ -6,15 +6,12 @@
  * lets the user pick whichever source should be used for the sync task.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightIcon,
   CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  GlobeIcon,
   InfoIcon,
   LoaderCircleIcon,
   PackageIcon,
@@ -28,13 +25,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   useImageAvailability,
@@ -45,16 +35,12 @@ import {
 import { cn } from '@/lib/utils';
 import type { ImageAvailabilitySource, ImageSearchItem } from '@/types';
 
-const PAGE_SIZE = 10;
+// One backend request fetches the largest page supported by the API. The Web
+// UI then filters the loaded results by source locally; it never paginates.
+const RESULT_BATCH_SIZE = 50;
 const QUICK_QUERIES = ['nginx', 'redis', 'postgres', 'prometheus', 'grafana', 'ubuntu'];
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const UNKNOWN_LATENCY = Number.POSITIVE_INFINITY;
-
-interface SearchCriteria {
-  q: string;
-  source: string;
-  page: number;
-}
 
 function formatCount(value: number | null): string | null {
   if (value === null || !Number.isFinite(value)) return null;
@@ -223,9 +209,9 @@ function ResultCard({
 export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }) {
   const sourcesQuery = useImageSources();
   const [input, setInput] = useState('');
-  const [source, setSource] = useState('all');
   const [queryError, setQueryError] = useState<string | null>(null);
-  const [criteria, setCriteria] = useState<SearchCriteria | null>(null);
+  const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
+  const [resultSource, setResultSource] = useState('all');
   const [selected, setSelected] = useState<ImageSearchItem | null>(null);
   const [tag, setTag] = useState('latest');
   const [tagFilter, setTagFilter] = useState('');
@@ -237,12 +223,12 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
   const availabilityRef = useRef<HTMLDivElement | null>(null);
 
   const searchQuery = useImageSearch(
-    criteria
+    submittedQuery
       ? {
-          q: criteria.q,
-          source: criteria.source,
-          page: criteria.page,
-          pageSize: PAGE_SIZE,
+          q: submittedQuery,
+          page: 1,
+          pageSize: RESULT_BATCH_SIZE,
+          dedupe: false,
         }
       : null,
   );
@@ -252,7 +238,52 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
   const sources = sourcesQuery.data?.sources ?? [];
   const searchData = searchQuery.data;
   const results = searchData?.results ?? [];
-  const page = criteria?.page ?? 1;
+  const allResults = useMemo(() => {
+    const seen = new Set<string>();
+    return results.filter((item) => {
+      if (seen.has(item.reference)) return false;
+      seen.add(item.reference);
+      return true;
+    });
+  }, [results]);
+  const sourceTabs = useMemo(() => {
+    const counts = new Map<string, { id: string; name: string; count: number }>();
+    for (const item of results) {
+      const existing = counts.get(item.source);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(item.source, {
+          id: item.source,
+          name: item.source_name,
+          count: 1,
+        });
+      }
+    }
+    // Keep the provider ordering from the API for the sources that actually
+    // contributed results. Each tab keeps its own provider bucket; only the
+    // "all sources" tab is deduplicated.
+    const ordered: { id: string; name: string; count: number }[] = [];
+    for (const status of searchData?.sources ?? []) {
+      const entry = counts.get(status.id);
+      if (entry) {
+        ordered.push(entry);
+        counts.delete(status.id);
+      }
+    }
+    for (const entry of counts.values()) ordered.push(entry);
+    return [{ id: 'all', name: '全部来源', count: allResults.length }, ...ordered];
+  }, [allResults.length, results, searchData]);
+  const activeSource = sourceTabs.some((tab) => tab.id === resultSource)
+    ? resultSource
+    : 'all';
+  const visibleResults = useMemo(
+    () =>
+      activeSource === 'all'
+        ? allResults
+        : results.filter((item) => item.source === activeSource),
+    [results, allResults, activeSource],
+  );
   const isTagValid = TAG_RE.test(tag.trim());
   const allTags = tagsQuery.data?.tags ?? [];
   const visibleTags = tagFilter.trim()
@@ -271,7 +302,7 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     : '';
   const canPick = !!selected && isTagValid;
 
-  function clearSelection(nextSource?: string) {
+  function clearSelection() {
     checkRequestRef.current += 1;
     setSelected(null);
     setChosenSourceId(null);
@@ -280,10 +311,9 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     autoTagAppliedRef.current = null;
     tagEditedRef.current = false;
     checkMutation.reset();
-    if (nextSource !== undefined) setSource(nextSource);
   }
 
-  function runSearch(rawQuery?: string, nextSource?: string, nextPage = 1) {
+  function runSearch(rawQuery?: string) {
     const text = (rawQuery ?? input).trim();
     if (!text) {
       setQueryError('请输入镜像名、组织名或仓库关键词');
@@ -291,8 +321,13 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     }
     setQueryError(null);
     setInput(text);
-    setCriteria({ q: text, source: nextSource ?? source, page: nextPage });
-    clearSelection(nextSource);
+    setResultSource('all');
+    clearSelection();
+    if (text === submittedQuery) {
+      void searchQuery.refetch();
+      return;
+    }
+    setSubmittedQuery(text);
   }
 
   function selectItem(item: ImageSearchItem) {
@@ -431,9 +466,7 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     );
   }
 
-  const okSources =
-    searchData?.sources.filter((status) => status.status === 'ok') ?? [];
-  const hasSearched = !!criteria;
+  const hasSearched = !!submittedQuery;
   const isInitialLoading = searchQuery.isLoading && !searchData;
   const allFailed =
     hasSearched &&
@@ -480,26 +513,6 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
             aria-invalid={!!queryError}
           />
         </div>
-        <Select
-          value={source}
-          onValueChange={(value) => {
-            setSource(value);
-            if (criteria) runSearch(criteria.q, value, 1);
-          }}
-        >
-          <SelectTrigger size="lg" className="w-full sm:w-48" aria-label="镜像搜索来源">
-            <GlobeIcon className="size-4 text-muted-foreground" />
-            <SelectValue placeholder="全部来源" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部来源</SelectItem>
-            {sources.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <Button type="button" className="h-10 shrink-0 px-4" onClick={() => runSearch()}>
           <SearchIcon />
           搜索
@@ -516,22 +529,44 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
           data-testid="image-search-results-column"
           className="flex min-h-0 min-w-0 flex-col gap-2"
         >
-          {hasSearched && searchData && okSources.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {okSources.map((status) => (
-                <Badge
-                  key={status.id}
-                  variant="muted"
-                  className="font-normal"
-                  title={`${status.elapsed_ms} ms`}
-                >
-                  <span>
-                    {status.name} · {status.count}
-                  </span>
-                </Badge>
-              ))}
+          {hasSearched && searchData && results.length > 0 ? (
+            <div
+              role="tablist"
+              aria-label="搜索结果来源"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {sourceTabs.map((tab) => {
+                const active = activeSource === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setResultSource(tab.id)}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
+                    )}
+                  >
+                    {tab.name}
+                    <span
+                      className={cn(
+                        'rounded px-1 font-mono text-[10px] leading-4 tabular-nums',
+                        active
+                          ? 'bg-primary-foreground/15'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
               <span className="ml-auto text-[11px] text-muted-foreground">
-                第 {page} 页 · 本页 {results.length} 条
+                共 {visibleResults.length} 条
               </span>
             </div>
           ) : null}
@@ -587,7 +622,7 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
                   searchQuery.isFetching && 'opacity-60',
                 )}
               >
-                {results.map((item) => (
+                {visibleResults.map((item) => (
                   <ResultCard
                     key={`${item.source}:${item.reference}`}
                     item={item}
@@ -599,52 +634,14 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
                   />
                 ))}
               </div>
-              <div className="flex items-center justify-between gap-2 border-t pt-2">
-                <span className="text-[11px] text-muted-foreground">
-                  {criteria?.source === 'all' ? '各来源独立分页' : '按来源分页'}
-                  {searchQuery.isFetching ? ' · 刷新中…' : ''}
-                </span>
-                <div className="flex gap-1">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={page <= 1 || searchQuery.isFetching}
-                    onClick={() => {
-                      if (criteria) {
-                        setCriteria({ ...criteria, page: criteria.page - 1 });
-                        clearSelection();
-                      }
-                    }}
-                  >
-                    <ChevronLeftIcon />
-                    上一页
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={!searchData?.has_more || searchQuery.isFetching}
-                    onClick={() => {
-                      if (criteria) {
-                        setCriteria({ ...criteria, page: criteria.page + 1 });
-                        clearSelection();
-                      }
-                    }}
-                  >
-                    下一页
-                    <ChevronRightIcon />
-                  </Button>
-                </div>
-              </div>
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-10 text-center">
               <PackageIcon className="size-8 text-muted-foreground/60" />
               <div className="mt-2 text-sm font-medium">搜索公共镜像目录</div>
               <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-                输入镜像或组织名并回车；可选择 Docker Hub、Quay、GHCR、1ms /
-                轩辕 / 渡渡鸟镜像站搜索或已配置的自定义 Registry 来源。找到镜像后即可检测代理站可用性并带入同步任务。
+                输入镜像或组织名并回车，一次搜索所有已启用来源；结果加载后可按来源标签切换查看，无需翻页。
+                找到镜像后即可检测代理站可用性并带入同步任务。
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                 {QUICK_QUERIES.map((quick) => (

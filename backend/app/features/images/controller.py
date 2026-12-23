@@ -39,6 +39,10 @@ async def search_images(
     ),
     page: int = Query(1, ge=1, le=100),
     page_size: int = Query(12, ge=1, le=50),
+    dedupe: bool = Query(
+        True,
+        description="Deduplicate repository references across providers; false keeps each provider's own results for client-side source tabs",
+    ),
 ):
     """Aggregate Docker Hub, Quay, GHCR and custom Registry v2 catalog results.
 
@@ -46,9 +50,17 @@ async def search_images(
     docker.aityp.com's cached-index API. Failures are isolated per provider:
     the response carries each provider's status instead of failing the whole
     request. `page`/`page_size` apply to each selected provider; interleaved
-    results are deduplicated by canonical repository reference.
+    results are deduplicated by canonical repository reference by default.
+    Pass `dedupe=false` to retain each provider's own items (the Web UI does
+    this so source tabs can filter locally and dedupe only "all sources").
     """
-    return await service.search_images(q, source=source, page=page, page_size=page_size)
+    return await service.search_images(
+        q,
+        source=source,
+        page=page,
+        page_size=page_size,
+        dedupe=dedupe,
+    )
 
 
 @router.get(

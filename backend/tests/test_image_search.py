@@ -855,6 +855,28 @@ class TestSearchService:
         assert response.results[0].source == "dockerhub"
         assert response.results[2].source == "proxy-docker-1ms"
 
+    async def test_results_can_keep_each_source_bucket_for_client_side_tabs(self):
+        async def fake_search(session, spec, query, page, page_size, timeout):
+            if spec.id == "dockerhub":
+                return providers.ProviderSearchResult(
+                    items=[_item("dockerhub", "a"), _item("dockerhub", "b")], total=2
+                )
+            if spec.id == "proxy-docker-1ms":
+                return providers.ProviderSearchResult(
+                    items=[_item("proxy-docker-1ms", "a"), _item("proxy-docker-1ms", "c")],
+                    total=2,
+                )
+            return providers.ProviderSearchResult()
+
+        with patch.object(service, "search_with_provider", side_effect=fake_search):
+            response = await service.search_images("abc", dedupe=False)
+        assert [(item.source, item.reference) for item in response.results] == [
+            ("dockerhub", "docker.io/library/a"),
+            ("proxy-docker-1ms", "docker.io/library/a"),
+            ("dockerhub", "docker.io/library/b"),
+            ("proxy-docker-1ms", "docker.io/library/c"),
+        ]
+
     async def test_unknown_source_and_invalid_paging_raise_domain_errors(self):
         with pytest.raises(MirrorXError) as exc:
             await service.search_images("nginx", source="does-not-exist")
@@ -1002,6 +1024,31 @@ class TestImageSearchAPI:
 
             missing = client.get("/api/images/search")
             assert missing.status_code == 422
+
+    def test_search_endpoint_supports_opt_out_of_cross_source_dedupe(self, client):
+        async def fake_search(session, spec, query, page, page_size, timeout):
+            if spec.id == "dockerhub":
+                return providers.ProviderSearchResult(items=[_item("dockerhub", "nginx")], total=1)
+            if spec.id == "proxy-docker-1ms":
+                return providers.ProviderSearchResult(items=[_item("proxy-docker-1ms", "nginx")], total=1)
+            return providers.ProviderSearchResult()
+
+        with patch.object(service, "search_with_provider", side_effect=fake_search):
+            raw = client.get(
+                "/api/images/search",
+                params={"q": "nginx", "source": "dockerhub,proxy-docker-1ms", "dedupe": "false"},
+            )
+            deduped = client.get(
+                "/api/images/search",
+                params={"q": "nginx", "source": "dockerhub,proxy-docker-1ms"},
+            )
+        assert raw.status_code == 200
+        assert [(item["source"], item["reference"]) for item in raw.json()["results"]] == [
+            ("dockerhub", "docker.io/library/nginx"),
+            ("proxy-docker-1ms", "docker.io/library/nginx"),
+        ]
+        assert deduped.status_code == 200
+        assert [item["source"] for item in deduped.json()["results"]] == ["dockerhub"]
 
     def test_tags_endpoint_returns_sorted_tags(self, client):
         with patch.object(service, "fetch_dockerhub_tags", new=AsyncMock(return_value=(["1.9", "latest", "1.10"], False))):

@@ -14,6 +14,7 @@ export interface ImageSearchQuery {
   source?: string;
   page?: number;
   pageSize?: number;
+  dedupe?: boolean;
 }
 
 export const imageKeys = {

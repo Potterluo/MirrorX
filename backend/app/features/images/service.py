@@ -190,12 +190,18 @@ async def _run_provider(
         )
 
 
-def _interleave(items_per_source: Sequence[Sequence[ImageSearchItem]]) -> list[ImageSearchItem]:
-    """Interleave equal-rank results, deduping the same repository across sources.
+def _interleave(
+    items_per_source: Sequence[Sequence[ImageSearchItem]],
+    *,
+    dedupe: bool = True,
+) -> list[ImageSearchItem]:
+    """Interleave equal-rank results, optionally deduping across sources.
 
     Proxy search providers mirror the Docker Hub catalog, so when the official
     API is available their results deduplicate against it; if the official API
-    fails, proxy results naturally become the surviving representative.
+    fails, proxy results naturally become the surviving representative. The
+    Web UI requests ``dedupe=false`` to keep every source's own bucket for its
+    client-side source tabs and deduplicates only the "全部来源" view.
     """
     merged: list[ImageSearchItem] = []
     seen_references: set[str] = set()
@@ -204,9 +210,10 @@ def _interleave(items_per_source: Sequence[Sequence[ImageSearchItem]]) -> list[I
         for items in items_per_source:
             if index < len(items):
                 item = items[index]
-                if item.reference in seen_references:
-                    continue
-                seen_references.add(item.reference)
+                if dedupe:
+                    if item.reference in seen_references:
+                        continue
+                    seen_references.add(item.reference)
                 merged.append(item)
     return merged
 
@@ -217,6 +224,7 @@ async def search_images(
     source: str | None = None,
     page: int = 1,
     page_size: int = 12,
+    dedupe: bool = True,
 ) -> ImageSearchResponse:
     """Search one or more providers concurrently; isolate per-source failures."""
     _ensure_enabled()
@@ -278,7 +286,7 @@ async def search_images(
         query=cleaned_query,
         page=page,
         page_size=page_size,
-        results=_interleave(ok_buckets),
+        results=_interleave(ok_buckets, dedupe=dedupe),
         sources=source_statuses,
         has_more=any(status.has_more for status in source_statuses if status.status == "ok"),
     )

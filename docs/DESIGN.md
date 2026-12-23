@@ -397,7 +397,7 @@ flowchart TB
 | 文件 | 职责 |
 |---|---|
 | `controller.py` | `/api/images/sources`、`/search`、`/tags`、`/availability` 只读接口 |
-| `service.py` | 并发聚合各搜索源、按来源隔离失败、跨来源按规范引用去重、标签排序与兜底、并发 manifest 可用性探测 |
+| `service.py` | 并发聚合各搜索源、按来源隔离失败、跨来源按规范引用去重（`dedupe=false` 时保留各来源原始结果供前端标签筛选）、标签排序与兜底、并发 manifest 可用性探测 |
 | `providers.py` | Docker Hub / Quay / GHCR 公共目录与 GitHub 包搜索解析、1ms/轩辕 `/v1/search` 代理搜索、渡渡鸟（docker.aityp.com）缓存索引、自定义 Registry v2 `_catalog` 搜索（缓存 60 s）；标签分页拉取（上限 3000） |
 | `registry.py` | 镜像引用规范化、Bearer/Basic 认证、`/tags/list` 同源 Link 分页、manifest HEAD、`/_catalog` 分页等 Registry v2 HTTP 封装 |
 | `config.py` | 仅由环境变量提供的代理镜像站（可选开启 `/v1/search` 代理搜索）与额外 Registry 配置（拒绝从请求参数接受任意探测地址） |
@@ -1141,7 +1141,7 @@ sequenceDiagram
 | 接口 | 说明 |
 |---|---|
 | `GET /api/images/sources` | 当前启用的搜索来源与代理镜像站列表；`IMAGE_SEARCH_ENABLED=false` 时返回 `enabled=false` |
-| `GET /api/images/search?q=...&source=...&page=1&page_size=12` | 并发查询所选来源。`source` 省略或为 `all` 时查询全部；也可传逗号分隔的来源 id。每来源独立分页，结果按名次交错并按规范引用去重（保留 provider 顺序中的首个代表）；某来源失败写入 `sources[].status="error"`，不回滚其它来源。Web 端只展示成功来源的计数，不展示来源失败信息或底层技术错误；全部来源失败或请求失败时显示通用的空态/重试提示 |
+| `GET /api/images/search?q=...&source=...&page=1&page_size=12&dedupe=true` | 并发查询所选来源。`source` 省略或为 `all` 时查询全部；也可传逗号分隔的来源 id。每来源独立分页，结果按名次交错；`dedupe` 默认 `true` 按规范引用去重（保留 provider 顺序中的首个代表），`dedupe=false` 时不做跨来源去重。某来源失败写入 `sources[].status="error"`，不回滚其它来源。Web 端不使用后端分页与来源下拉：只发一次 `page=1&page_size=50&dedupe=false` 查询全部来源，结果区显示「全部来源」（默认选中、前端对引用去重）和实际有结果的来源标签，点击标签只在内存中筛选该来源的原始结果，不再请求后端；不展示来源失败信息或底层技术错误，全部来源失败/请求失败时显示通用空态与重试 |
 | `GET /api/images/tags?reference=...&source=...` | 分页拉取仓库全部标签（上限 3000，`latest` 优先、自然版本倒序）；仅当超过安全上限时 `truncated=true`。不指定 `source` 时 Docker Hub 优先用其标签 API，其它情况在官方源与镜像站间并发兜底 |
 | `GET /api/images/availability?reference=...&tag=...` | 对官方源与当前 upstream 下的所有已配置代理站并发执行 manifest HEAD（405 时回退 GET）。`available=true/false/null` 区分存在、明确不可用、检测失败（超时/5xx），`latency_ms` 仅供排序参考 |
 

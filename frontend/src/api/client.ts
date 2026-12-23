@@ -232,12 +232,14 @@ export const apiClient = {
     source?: string;
     page?: number;
     pageSize?: number;
+    dedupe?: boolean;
   }): Promise<ImageSearchResponse> => {
     const search = new URLSearchParams();
     search.set('q', params.q);
     if (params.source && params.source !== 'all') search.set('source', params.source);
     if (params.page !== undefined) search.set('page', String(params.page));
     if (params.pageSize !== undefined) search.set('page_size', String(params.pageSize));
+    if (params.dedupe === false) search.set('dedupe', 'false');
     return request(`/images/search?${search.toString()}`);
   },
 
