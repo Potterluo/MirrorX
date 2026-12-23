@@ -12,7 +12,6 @@ import {
   CheckIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  InfoIcon,
   LoaderCircleIcon,
   PackageIcon,
   RadarIcon,
@@ -38,7 +37,7 @@ import type { ImageAvailabilitySource, ImageSearchItem } from '@/types';
 // One backend request fetches the largest page supported by the API. The Web
 // UI then filters the loaded results by source locally; it never paginates.
 const RESULT_BATCH_SIZE = 50;
-const QUICK_QUERIES = ['nginx', 'redis', 'postgres', 'prometheus', 'grafana', 'ubuntu'];
+const QUICK_QUERIES = ['vllm-ascend', 'vllm', 'sglang', 'cann', 'torch'];
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const UNKNOWN_LATENCY = Number.POSITIVE_INFINITY;
 
@@ -478,18 +477,6 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-lg border border-info/25 bg-info/5 px-3 py-2 text-xs leading-5 text-muted-foreground">
-        <div className="flex items-start gap-2">
-          <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-info" />
-          <p>
-            搜索目录来自 Docker Hub、Quay、GHCR、1ms / 轩辕 / 渡渡鸟等镜像站及配置的 Registry v2；普通代理站通常不提供目录搜索。
-            选中镜像和标签后点击
-            <strong className="font-medium text-foreground">「检测镜像源」</strong>
-            ，即可查看官方源与该上游已配置的代理站是否已有该标签，并选用可用来源填入任务。
-          </p>
-        </div>
-      </div>
-
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative min-w-0 flex-1">
           <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />

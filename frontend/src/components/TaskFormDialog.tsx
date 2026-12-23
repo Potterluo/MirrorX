@@ -645,7 +645,7 @@ export function TaskFormDialog({
                     '每行一个源镜像，支持注释（#开头）\n示例:\ndocker.io/library/nginx:latest\ndocker.io/library/redis:7-alpine\n# docker.io/library/busybox:latest'
                   }
                   rows={8}
-                  className="font-mono"
+                  className="h-48 max-h-[35dvh] resize-y overflow-y-auto field-sizing-fixed font-mono sm:h-56"
                   aria-invalid={!!errors.batchText}
                   aria-describedby={errors.batchText ? 'batch-text-error' : undefined}
                 />

@@ -1008,6 +1008,16 @@ test.describe("MirrorX Dashboard", () => {
     await expect(page.getByPlaceholder(/每行一个源镜像/)).toBeVisible();
     await expect(page.getByText("目标仓库地址")).toBeVisible();
     await expect(page.getByText("已输入")).toBeVisible();
+
+    const textarea = page.getByPlaceholder(/每行一个源镜像/);
+    await textarea.fill(
+      Array.from({ length: 80 }, (_, index) => `docker.io/library/nginx:${index + 1}`).join("\n"),
+    );
+    const box = await textarea.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box.height).toBeLessThanOrEqual(240);
+    await expect(page.getByText(/已输入/)).toContainText("80");
+    await expect(page.getByText("目标仓库地址")).toBeVisible();
   });
 
   test("shows children view with parent stats and admin dropdown", async ({ page }) => {
@@ -1321,6 +1331,22 @@ test.describe("MirrorX Dashboard", () => {
     expect(created[0].source_image).toBe("docker.1ms.run/library/nginx:latest");
     expect(created[0].target_image).toBe("registry.dev.huawei.com/flash_stor/nginx:latest");
     expect(created[0].task_type).toBe("once");
+  });
+
+  test("shows the updated quick searches and starts a search from one", async ({ page }) => {
+    const { imageSearchQueries } = await mockApi(page);
+    await page.goto("/");
+    await openImageSearch(page);
+
+    for (const quick of ["vllm-ascend", "vllm", "sglang", "cann", "torch"]) {
+      await expect(page.getByRole("button", { name: quick, exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole("button", { name: "ubuntu", exact: true })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "vllm-ascend", exact: true }).click();
+    await expect.poll(() => imageSearchQueries.length).toBe(1);
+    expect(imageSearchQueries[0]).toContain("q=vllm-ascend");
+    await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).toBeVisible();
   });
 
   test("new-task search tab hides failed providers and filters sources locally without pagination", async ({ page }) => {
