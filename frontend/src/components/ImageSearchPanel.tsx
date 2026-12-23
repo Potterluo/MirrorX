@@ -425,6 +425,20 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     );
   }
 
+  if (sourcesQuery.data?.enabled === true && sources.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed px-4 py-8 text-center text-sm leading-6 text-muted-foreground">
+        <PackageIcon className="mx-auto mb-2 size-7 text-muted-foreground/60" />
+        <div className="font-medium text-foreground">未配置可用的镜像搜索来源</div>
+        <p className="mx-auto mt-1 max-w-lg text-xs leading-5">
+          当前实例可能关闭了公网来源（IMAGE_SEARCH_PUBLIC_SOURCES=false）。请管理员在
+          IMAGE_SEARCH_MIRRORS 的 Docker Hub 镜像站条目中开启 search，或通过
+          IMAGE_SEARCH_REGISTRIES 配置内网 Registry v2 目录。
+        </p>
+      </div>
+    );
+  }
+
   const errors =
     searchData?.sources.filter((status) => status.status === 'error') ?? [];
   const hasSearched = !!criteria;

@@ -164,6 +164,7 @@ class TestMirrorConfig:
                     "name": "My Hub",
                     "upstream": "dockerhub",
                     "registry": "mirror.internal:5000",
+                    "scheme": "http",
                     "search": True,
                     "search_name": "My Search",
                 }
@@ -173,8 +174,53 @@ class TestMirrorConfig:
             proxy = next(spec for spec in get_search_providers() if spec.id == "proxy-my-hub")
         assert proxy.name == "My Search"
         assert proxy.api_host == "mirror.internal:5000"
+        assert proxy.api_scheme == "http"
         with patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"):
             assert not any(spec.kind == "proxy" for spec in get_search_providers())
+
+    def test_public_sources_can_be_disabled_for_intranet(self):
+        with patch.object(settings, "IMAGE_SEARCH_PUBLIC_SOURCES", False), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", ""):
+            ids = [spec.id for spec in get_search_providers()]
+        assert "dockerhub" not in ids
+        assert "quay" not in ids
+        assert "ghcr" not in ids
+        assert "aityp" not in ids
+        assert "proxy-docker-1ms" in ids
+
+        with patch.object(settings, "IMAGE_SEARCH_PUBLIC_SOURCES", False), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"):
+            assert get_search_providers() == []
+
+    def test_disabled_public_sources_still_resolve_builtin_references(self):
+        with patch.object(settings, "IMAGE_SEARCH_PUBLIC_SOURCES", False), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"):
+            resolved = resolve_reference("nginx:latest")
+            locations = build_locations(resolved)
+        assert resolved.reference == "docker.io/library/nginx"
+        assert [location.id for location in locations] == ["docker.io"]
+        assert locations[0].tls_verify is True
+
+    def test_tls_verify_setting_applies_to_locations_and_mirrors(self):
+        raw = json.dumps(
+            [
+                {
+                    "id": "my-hub",
+                    "upstream": "dockerhub",
+                    "registry": "mirror.internal:5000",
+                    "scheme": "http",
+                }
+            ]
+        )
+        with patch.object(settings, "IMAGE_SEARCH_TLS_VERIFY", False), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", raw):
+            locations = build_locations(resolve_reference("nginx"))
+        assert locations
+        assert all(location.tls_verify is False for location in locations)
+        with patch.object(settings, "IMAGE_SEARCH_TLS_VERIFY", True), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", raw):
+            locations = build_locations(resolve_reference("nginx"))
+        assert all(location.tls_verify is True for location in locations)
 
 
 # ── Provider parsers ──────────────────────────────────────────
@@ -403,6 +449,21 @@ class TestProviderParsers:
         assert call.args[1] == "https://docker.1ms.run/v1/search"
         assert call.kwargs["params"] == {"q": "nginx", "n": "3", "page": "2"}
 
+    async def test_proxy_search_uses_configured_http_scheme(self):
+        spec = SearchProviderSpec(
+            id="proxy-intranet",
+            name="内网镜像搜索",
+            kind="proxy",
+            registry="docker.io",
+            api_host="mirror.intranet:5000",
+            api_scheme="http",
+        )
+        mocked = AsyncMock(return_value=json.dumps({"num_results": 0, "results": []}).encode())
+        with patch.object(providers, "_get_body", new=mocked):
+            result = await providers.search_proxy_dockerhub(object(), spec, "nginx", 1, 10, 3.0)
+        assert result.items == []
+        assert mocked.await_args.args[1] == "http://mirror.intranet:5000/v1/search"
+
     async def test_aityp_groups_cached_records_and_filters_unsupported_registry(self):
         payload = {
             "count": 5,
@@ -515,6 +576,39 @@ class TestProviderParsers:
             await providers._get_body(FakeSession(429), "https://x", params={}, headers={}, timeout=1, provider_name="X")
         with pytest.raises(ProviderError, match="HTTP 500"):
             await providers._get_body(FakeSession(500), "https://x", params={}, headers={}, timeout=1, provider_name="X")
+
+    async def test_get_body_passes_image_search_tls_verify_setting(self):
+        class FakeResponse:
+            status = 200
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def read(self):
+                return b"{}"
+
+        class RecordingSession:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, *args, **kwargs):
+                self.calls.append(kwargs)
+                return FakeResponse()
+
+        session = RecordingSession()
+        with patch.object(settings, "IMAGE_SEARCH_TLS_VERIFY", False):
+            await providers._get_body(
+                session, "https://intranet.example", params={}, headers={}, timeout=1, provider_name="X"
+            )
+        with patch.object(settings, "IMAGE_SEARCH_TLS_VERIFY", True):
+            await providers._get_body(
+                session, "https://public.example", params={}, headers={}, timeout=1, provider_name="X"
+            )
+        assert session.calls[0]["ssl"] is False
+        assert session.calls[1]["ssl"] is True
 
 
 # ── Registry v2 HTTP (local aiohttp server) ───────────────────
@@ -772,6 +866,15 @@ class TestSearchService:
             await service.search_images("nginx", page_size=51)
         assert exc.value.code == "INVALID_SEARCH_PAGE_SIZE"
 
+    async def test_no_search_sources_configured_raises_domain_error(self):
+        with patch.object(settings, "IMAGE_SEARCH_PUBLIC_SOURCES", False), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"), \
+             patch.object(settings, "IMAGE_SEARCH_REGISTRIES", ""):
+            with pytest.raises(MirrorXError) as exc:
+                await service.search_images("nginx")
+        assert exc.value.code == "IMAGE_SEARCH_NO_SOURCES"
+        assert exc.value.status_code == 503
+
     async def test_tags_fallback_and_latest_first(self):
         fallback_location = RegistryEndpoint(
             id="docker-1ms", name="1ms", kind="mirror", registry="docker.1ms.run", probe_host="docker.1ms.run", upstream="dockerhub"
@@ -866,6 +969,20 @@ class TestImageSearchAPI:
             search = client.get("/api/images/search", params={"q": "nginx"})
             assert search.status_code == 503
             assert search.json()["error"]["code"] == "IMAGE_SEARCH_DISABLED"
+
+    def test_sources_support_intranet_only_configuration(self, client):
+        custom = json.dumps(
+            [{"id": "harbor", "name": "内网 Harbor", "registry": "harbor.intranet", "scheme": "http"}]
+        )
+        with patch.object(settings, "IMAGE_SEARCH_PUBLIC_SOURCES", False), \
+             patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"), \
+             patch.object(settings, "IMAGE_SEARCH_REGISTRIES", custom):
+            resp = client.get("/api/images/sources")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["enabled"] is True
+        assert [source["id"] for source in data["sources"]] == ["registry-harbor"]
+        assert data["mirrors"] == []
 
     def test_search_endpoint_filters_sources_and_validates(self, client):
         fake = AsyncMock(

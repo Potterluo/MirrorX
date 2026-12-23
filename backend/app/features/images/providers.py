@@ -104,7 +104,13 @@ async def _get_body(
     request_headers = {"User-Agent": _USER_AGENT, **headers}
     try:
         async with asyncio.timeout(timeout):
-            async with session.get(url, params=params, headers=request_headers, allow_redirects=True) as response:
+            async with session.get(
+                url,
+                params=params,
+                headers=request_headers,
+                allow_redirects=True,
+                ssl=settings.IMAGE_SEARCH_TLS_VERIFY,
+            ) as response:
                 body = await response.read()
                 status = response.status
     except TimeoutError:
@@ -230,7 +236,7 @@ async def search_proxy_dockerhub(
         raise ProviderError(f"{spec.name} 未配置搜索接口主机")
     body = await _get_body(
         session,
-        f"https://{host}/v1/search",
+        f"{spec.api_scheme}://{host}/v1/search",
         params={"q": query, "n": str(page_size), "page": str(page)},
         headers={"Accept": "application/json"},
         timeout=timeout,
@@ -568,7 +574,7 @@ def _custom_endpoint(spec: SearchProviderSpec) -> RegistryEndpoint:
         probe_host=custom.registry,
         upstream=spec.id,
         scheme=custom.scheme,
-        tls_verify=custom.tls_verify,
+        tls_verify=settings.IMAGE_SEARCH_TLS_VERIFY and custom.tls_verify,
         description=custom.description,
     )
 

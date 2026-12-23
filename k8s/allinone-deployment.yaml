@@ -24,6 +24,12 @@ data:
   RATE_LIMIT_REQUESTS_PER_MINUTE: "60"
   # ── Image search ─────────────────────────────────────────────
   IMAGE_SEARCH_ENABLED: "true"
+  # Set "false" for intranet-only search using configured mirrors/registries.
+  IMAGE_SEARCH_PUBLIC_SOURCES: "true"
+  # Prefer mounting a corporate CA and setting SSL_CERT_FILE; set "false" only
+  # as a last resort (affects image search HTTP, not skopeo sync TLS).
+  IMAGE_SEARCH_TLS_VERIFY: "true"
+  # SSL_CERT_FILE: "/etc/ssl/certs/corporate-ca.crt"
   IMAGE_SEARCH_TIMEOUT: "8"
   # Empty = built-in public mirrors; "none" disables probes; JSON array overrides.
   IMAGE_SEARCH_MIRRORS: ""

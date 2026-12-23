@@ -121,6 +121,7 @@ class SearchProviderSpec:
     # Docker Search-compatible proxy endpoint (kind="proxy"): the API host is
     # separate from the canonical registry put into result references.
     api_host: str | None = None
+    api_scheme: str = "https"
 
 
 def _parse_json_list(raw: str, env_name: str) -> list[dict]:
@@ -257,9 +258,8 @@ def get_custom_registries() -> list[SearchProviderSpec]:
     return providers
 
 
-def get_search_providers() -> list[SearchProviderSpec]:
-    """Return built-in, proxy-search, and custom Registry search providers."""
-    upstream = [
+def _upstream_providers() -> list[SearchProviderSpec]:
+    return [
         SearchProviderSpec(
             id="dockerhub",
             name="Docker Hub",
@@ -282,7 +282,20 @@ def get_search_providers() -> list[SearchProviderSpec]:
             description="GitHub Container Registry 公开包搜索（网页接口）",
         ),
     ]
-    proxy_providers = [
+
+
+def _aityp_provider() -> SearchProviderSpec:
+    return SearchProviderSpec(
+        id="aityp",
+        name="渡渡鸟同步站",
+        kind="aityp",
+        registry="docker.aityp.com",
+        description="渡渡鸟公开 API：检索已同步缓存的 Docker Hub / GHCR / Quay 镜像",
+    )
+
+
+def _proxy_search_providers() -> list[SearchProviderSpec]:
+    return [
         SearchProviderSpec(
             id=f"proxy-{mirror.id}",
             name=mirror.search_name or f"{mirror.name} 镜像搜索",
@@ -294,15 +307,40 @@ def get_search_providers() -> list[SearchProviderSpec]:
             ),
             builtin=False,
             api_host=mirror.search_registry or mirror.registry,
+            api_scheme=mirror.scheme,
         )
         for mirror in get_mirrors()
         if mirror.search and mirror.upstream == "dockerhub"
     ]
-    aityp = SearchProviderSpec(
-        id="aityp",
-        name="渡渡鸟同步站",
-        kind="aityp",
-        registry="docker.aityp.com",
-        description="渡渡鸟公开 API：检索已同步缓存的 Docker Hub / GHCR / Quay 镜像",
+
+
+def get_search_providers() -> list[SearchProviderSpec]:
+    """Return search providers enabled for this deployment.
+
+    ``IMAGE_SEARCH_PUBLIC_SOURCES=false`` removes the built-in public catalog
+    providers for intranet-only deployments while keeping configured proxy
+    search providers and custom Registry v2 catalogs.
+    """
+    providers: list[SearchProviderSpec] = []
+    if settings.IMAGE_SEARCH_PUBLIC_SOURCES:
+        providers.extend(_upstream_providers())
+    providers.extend(_proxy_search_providers())
+    if settings.IMAGE_SEARCH_PUBLIC_SOURCES:
+        providers.append(_aityp_provider())
+    providers.extend(get_custom_registries())
+    return providers
+
+
+def get_known_providers() -> list[SearchProviderSpec]:
+    """Return every known provider spec regardless of the public-source toggle.
+
+    Used for reference resolution and origin/mirror location building so that
+    built-in registry namespaces (docker.io/quay.io/ghcr.io) remain usable
+    with configured internal mirrors even when public search is disabled.
+    """
+    return (
+        _upstream_providers()
+        + _proxy_search_providers()
+        + [_aityp_provider()]
+        + get_custom_registries()
     )
-    return upstream + proxy_providers + [aityp] + get_custom_registries()

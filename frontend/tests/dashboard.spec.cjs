@@ -1472,4 +1472,13 @@ test.describe("MirrorX Dashboard", () => {
     await page.getByLabel("筛选已加载标签").fill("");
     await expect(options).toHaveCount(13);
   });
+
+  test("explains when intranet configuration leaves no enabled search sources", async ({ page }) => {
+    await mockApi(page, { imageSources: { enabled: true, sources: [], mirrors: [] } });
+    await page.goto("/");
+    await openCreateDialog(page);
+    await page.getByRole("tab", { name: "搜索镜像" }).click();
+    await expect(page.getByText("未配置可用的镜像搜索来源")).toBeVisible();
+    await expect(page.getByText(/IMAGE_SEARCH_PUBLIC_SOURCES=false/)).toBeVisible();
+  });
 });

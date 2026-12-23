@@ -342,8 +342,10 @@ Image search configuration is operator-only via environment variables:
 | Variable | Default | Semantics |
 |---|---|---|
 | `IMAGE_SEARCH_ENABLED` | `true` | `false` hides/disables the Web entry and makes search/tags/availability return HTTP 503 `IMAGE_SEARCH_DISABLED`; `/api/images/sources` still returns `enabled=false` |
+| `IMAGE_SEARCH_PUBLIC_SOURCES` | `true` | Include the built-in public providers (Docker Hub, Quay, GHCR, `aityp`). Set `false` for intranet-only deployments that use configured proxy search providers and/or custom registries. Configured proxy providers and `IMAGE_SEARCH_REGISTRIES` remain enabled; known registry namespaces (`docker.io`/`quay.io`/`ghcr.io`) remain resolvable for configured mirrors |
+| `IMAGE_SEARCH_TLS_VERIFY` | `true` | Verify TLS certificates for all image-search outbound HTTP requests (providers, tags, registry/token requests, availability probes). It does not change skopeo sync TLS settings. In intranet TLS-interception/self-signed environments, prefer installing a corporate CA and setting `SSL_CERT_FILE` (or system trust store); set `false` only when trusting the certificate is not possible |
 | `IMAGE_SEARCH_TIMEOUT` | `8` | Per-request/per-page/per-probe timeout in seconds; providers, probe candidates, and Docker Hub tag pages run concurrently. Tag listing may make several paginated requests; the Web client allows up to 90 seconds for this endpoint |
-| `IMAGE_SEARCH_MIRRORS` | empty | Empty = built-in public proxy list; `none` = disable mirror probing and proxy-search providers; or a JSON array overriding the list. Entry fields: `id`, `name`, `upstream` (`dockerhub`/`quay`/`ghcr`), `registry`, optional `scheme`, `description`; for Docker Hub mirrors optional `search` (bool), `search_registry` (search host if different; setting it implies search) and `search_name` |
+| `IMAGE_SEARCH_MIRRORS` | empty | Empty = built-in public proxy list; `none` = disable mirror probing and proxy-search providers; or a JSON array overriding the list. Entry fields: `id`, `name`, `upstream` (`dockerhub`/`quay`/`ghcr`), `registry`, optional `scheme` (`http`/`https`; also governs the `/v1/search` proxy-search protocol), `description`; for Docker Hub mirrors optional `search` (bool), `search_registry` (search host if different; setting it implies search) and `search_name` |
 | `IMAGE_SEARCH_REGISTRIES` | empty | JSON array of extra Registry v2 catalogs searchable through `/_catalog`. Fields: `id`, `name`, `registry`, optional `scheme`, `tls_verify`, `description`. Provider id becomes `registry-<id>`; credentials are read from `REGISTRY_AUTH_FILE` |
 
 Example custom mirror and custom registry configuration:
@@ -351,6 +353,23 @@ Example custom mirror and custom registry configuration:
 ```bash
 export IMAGE_SEARCH_MIRRORS='[{"id":"my-hub","name":"Internal Docker Hub proxy","upstream":"dockerhub","registry":"mirror.internal:5000","scheme":"https","search":true,"search_registry":"search.internal:5000","search_name":"Internal search"}]'
 export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"Internal Harbor","registry":"harbor.example.com","tls_verify":true}]'
+```
+
+Intranet / self-signed certificate deployments:
+
+- The public catalog/search endpoints use **HTTPS**; they do not offer plain HTTP alternatives. Redirecting them to HTTP will normally fail or redirect back to HTTPS. `CERTIFICATE_VERIFY_FAILED: self-signed certificate` in an intranet usually means TLS interception by an egress proxy or an internal CA.
+- Preferred fix: mount the corporate root CA into the container and set `SSL_CERT_FILE=/etc/ssl/certs/corporate-ca.crt` (or install it into the system trust store). aiohttp uses `ssl.create_default_context()` for verified connections, which honors `SSL_CERT_FILE`/`SSL_CERT_DIR`.
+- Quick fallback: `IMAGE_SEARCH_TLS_VERIFY=false` disables certificate verification for image-search HTTP requests only. Do not confuse this with skopeo sync TLS flags (`src_tls_verify` / `dest_tls_verify`).
+- For internal registries that expose plain HTTP, use `"scheme":"http"` in `IMAGE_SEARCH_MIRRORS` or `IMAGE_SEARCH_REGISTRIES` (for a Docker Hub mirror with `search:true`, the same scheme is used for its `/v1/search` endpoint unless `search_registry` points elsewhere; the mirror entry's scheme still applies).
+- To stop MirrorX from trying public sources inside an intranet, set `IMAGE_SEARCH_PUBLIC_SOURCES=false`. Only configured proxy-search providers (Docker Hub mirrors with `search:true` or `search_registry`) and custom Registry v2 catalogs remain. If none remain, `/api/images/search` returns HTTP 503 `IMAGE_SEARCH_NO_SOURCES` and the Web UI explains that no search source is configured. Reference/tag/availability requests for `docker.io`, `quay.io`, `ghcr.io` still work with configured mirrors.
+
+```bash
+# Intranet-only example: internal Docker Hub proxy over HTTP plus internal Harbor
+export IMAGE_SEARCH_PUBLIC_SOURCES=false
+# Optional: only if internal HTTPS mirrors use untrusted self-signed certificates
+export IMAGE_SEARCH_TLS_VERIFY=false
+export IMAGE_SEARCH_MIRRORS='[{"id":"intranet-hub","name":"Intranet Docker proxy","upstream":"dockerhub","registry":"mirror.intranet:5000","scheme":"http","search":true,"search_registry":"search.intranet:5000","search_name":"Intranet search"}]'
+export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"Intranet Harbor","registry":"harbor.intranet","scheme":"http"}]'
 ```
 
 Mirror, proxy-search, and custom registry targets are never accepted from request parameters; only configured locations can be probed. Custom registry catalogs are cached in-process for 60 seconds. `IMAGE_SEARCH_TIMEOUT` does not change normal sync timeouts.
@@ -484,7 +503,7 @@ Domain errors, unexpected server errors, and generated rate-limit responses use:
 }
 ```
 
-Common codes include `TASK_NOT_FOUND`, `INVALID_CRON`, `TASK_ALREADY_PAUSED`, `TASK_ALREADY_ACTIVE`, `TASK_CANNOT_RUN`, `VALIDATION_ERROR`, `RATE_LIMITED`, and `INTERNAL_ERROR`. Image search adds `IMAGE_SEARCH_DISABLED` (503), `INVALID_IMAGE_SEARCH_SOURCE` (400), `INVALID_SEARCH_QUERY` (400), `INVALID_SEARCH_PAGE` / `INVALID_SEARCH_PAGE_SIZE` (400), `INVALID_IMAGE_REFERENCE` (400), `INVALID_IMAGE_TAG` (400), `UNSUPPORTED_IMAGE_REGISTRY` (400), `INVALID_IMAGE_SOURCE` (400), and `IMAGE_TAGS_UNAVAILABLE` (502). Synchronization failures normally appear in task/log state after asynchronous execution rather than as an error from the original queue request.
+Common codes include `TASK_NOT_FOUND`, `INVALID_CRON`, `TASK_ALREADY_PAUSED`, `TASK_ALREADY_ACTIVE`, `TASK_CANNOT_RUN`, `VALIDATION_ERROR`, `RATE_LIMITED`, and `INTERNAL_ERROR`. Image search adds `IMAGE_SEARCH_DISABLED` (503), `IMAGE_SEARCH_NO_SOURCES` (503), `INVALID_IMAGE_SEARCH_SOURCE` (400), `INVALID_SEARCH_QUERY` (400), `INVALID_SEARCH_PAGE` / `INVALID_SEARCH_PAGE_SIZE` (400), `INVALID_IMAGE_REFERENCE` (400), `INVALID_IMAGE_TAG` (400), `UNSUPPORTED_IMAGE_REGISTRY` (400), `INVALID_IMAGE_SOURCE` (400), and `IMAGE_TAGS_UNAVAILABLE` (502). Synchronization failures normally appear in task/log state after asynchronous execution rather than as an error from the original queue request.
 
 ### FastAPI `detail` responses
 

@@ -105,6 +105,14 @@ def get_sources() -> ImageSearchSourcesResponse:
 
 def _select_providers(source: str | None) -> list[SearchProviderSpec]:
     providers = get_search_providers()
+    if not providers:
+        raise MirrorXError(
+            "No image search sources are configured. Configure IMAGE_SEARCH_MIRRORS "
+            "(with search enabled) or IMAGE_SEARCH_REGISTRIES, or re-enable "
+            "IMAGE_SEARCH_PUBLIC_SOURCES.",
+            "IMAGE_SEARCH_NO_SOURCES",
+            503,
+        )
     normalized = (source or "").strip().lower()
     if not normalized or normalized == "all":
         return providers

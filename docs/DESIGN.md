@@ -1156,7 +1156,13 @@ sequenceDiagram
 
 标签完整性：Docker Hub 标签 API 以每页 100 条并发分页（并发 6）拉完；Registry v2 `/tags/list` 跟随同源 `Link` 分页；两者共享 3000 条安全上限。前端用可滚动、可筛选的标签列表展示全部已加载标签，并保留手动输入框。Skopeo 没有镜像搜索命令，只有针对已知仓库的 `skopeo list-tags`（仓库同步发现已使用）；镜像搜索的标签列表直接走 HTTP API，不依赖本机 skopeo。
 
-代理站通过 `IMAGE_SEARCH_MIRRORS` 配置：空值使用内置公共代理站列表，`none` 关闭探测及代理搜索，JSON 数组完全覆盖。对 Docker Hub 镜像站可选 `search`、`search_registry`、`search_name` 开启代理搜索。探测只访问 `docker.io`、`quay.io`、`ghcr.io`、已配置 Registry 与已配置镜像站，URL 不接受客户端传入，避免 SSRF。`IMAGE_SEARCH_TIMEOUT` 默认 8 秒，作用于单次请求/单页/单候选探测；搜索来源、探测候选与标签分页均并发执行。镜像源别名（如 `docker.1ms.run/library/nginx`）会被规范化回上游引用，再映射到同一 upstream 的候选列表。
+代理站通过 `IMAGE_SEARCH_MIRRORS` 配置：空值使用内置公共代理站列表，`none` 关闭探测及代理搜索，JSON 数组完全覆盖。对 Docker Hub 镜像站可选 `search`、`search_registry`、`search_name` 开启代理搜索；`scheme` 可为 `http`/`https`，同时用于镜像站 Registry API 与该镜像站的 `/v1/search` 代理搜索。探测只访问 `docker.io`、`quay.io`、`ghcr.io`、已配置 Registry 与已配置镜像站，URL 不接受客户端传入，避免 SSRF。`IMAGE_SEARCH_TIMEOUT` 默认 8 秒，作用于单次请求/单页/单候选探测；搜索来源、探测候选与标签分页均并发执行。镜像源别名（如 `docker.1ms.run/library/nginx`）会被规范化回上游引用，再映射到同一 upstream 的候选列表。
+
+内网部署：
+
+- 公共目录/搜索接口默认全部使用 HTTPS，不支持通过简单改成 HTTP 绕过证书校验；`self-signed certificate` 错误来自企业代理 TLS 拦截或内部 CA。优先把企业根 CA 安装到信任库或通过 `SSL_CERT_FILE` 指定给 aiohttp；`IMAGE_SEARCH_TLS_VERIFY=false` 仅作为无法信任证书时的降级开关，统一控制搜索 provider、标签/Registry/token 请求与可用性探测的证书校验（不影响 skopeo 同步 TLS 字段）。
+- `IMAGE_SEARCH_PUBLIC_SOURCES=false` 可关闭 Docker Hub / Quay / GHCR / 渡渡鸟等公网搜索来源，仅保留配置的代理搜索与自定义 Registry v2；`docker.io`/`quay.io`/`ghcr.io` 的引用解析仍保留，以便用内网镜像站探测。若没有剩余来源，搜索返回 503 `IMAGE_SEARCH_NO_SOURCES`，前端提示配置方法。
+- `IMAGE_SEARCH_REGISTRIES` 的 `scheme`/`tls_verify` 仍按条目配置；全局 `IMAGE_SEARCH_TLS_VERIFY=false` 时对所有搜索 HTTP 探测生效。
 
 ### 8.3 错误响应格式
 

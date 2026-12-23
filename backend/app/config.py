@@ -75,6 +75,15 @@ class Settings(BaseSettings):
 
     # Image search (Docker Hub / Quay / GHCR / configured registries)
     IMAGE_SEARCH_ENABLED: bool = True
+    # Include built-in public catalog providers: Docker Hub, Quay.io, GHCR and
+    # aityp. Set false for intranet deployments that only use configured
+    # internal mirror search endpoints and/or IMAGE_SEARCH_REGISTRIES.
+    IMAGE_SEARCH_PUBLIC_SOURCES: bool = True
+    # Verify TLS certificates for image-search outbound HTTP. Public catalogs
+    # use HTTPS. In an intranet with a TLS-intercepting proxy / self-signed CA,
+    # prefer trusting a corporate root CA (e.g. SSL_CERT_FILE); set false only
+    # as a last resort. This flag does not alter skopeo sync TLS settings.
+    IMAGE_SEARCH_TLS_VERIFY: bool = True
     # Per-request timeout in seconds for search APIs, tag listing and
     # mirror availability probes. Providers/probes run concurrently; tag
     # listing paginates until complete (up to the shared safety cap).
@@ -84,8 +93,10 @@ class Settings(BaseSettings):
     # {"id": "...", "name": "...", "upstream": "dockerhub|quay|ghcr",
     #  "registry": "mirror.example.com", "scheme": "https",
     #  "search": true, "search_registry": "search.example.com",
-    #  "search_name": "My Search"}. Optional "search" fields opt a Docker Hub
-    #  mirror into Docker Search-compatible proxy search via /v1/search.
+    #  "search_name": "My Search"}. "scheme" may be "http" for internal
+    #  registries and also controls the /v1/search proxy scheme. Optional
+    #  "search" fields opt a Docker Hub mirror into Docker Search-compatible
+    #  proxy search via /v1/search.
     IMAGE_SEARCH_MIRRORS: str = ""
     # JSON array of extra Registry v2 searchable catalogs, e.g.
     # [{"id": "harbor", "name": "Internal Harbor",

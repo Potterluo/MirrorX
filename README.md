@@ -104,8 +104,10 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `DEFAULT_RETRY_COUNT` | `3` | 应用层重试次数（skopeo 1.15+ 另有内置重试） |
 | `REGISTRY_AUTH_FILE` | `/etc/skopeo/auth.json` | registry 凭据文件路径 |
 | `IMAGE_SEARCH_ENABLED` | `true` | 启用镜像搜索 API 与 Web 搜索入口 |
+| `IMAGE_SEARCH_PUBLIC_SOURCES` | `true` | 是否包含内置公网来源（Docker Hub / Quay / GHCR / 渡渡鸟）。内网可设 `false`，仅使用配置的代理搜索与自定义 Registry |
+| `IMAGE_SEARCH_TLS_VERIFY` | `true` | 是否校验镜像搜索的 HTTPS 证书。内网 TLS 拦截/自签环境优先安装企业根证书并设置 `SSL_CERT_FILE`；仅在无法信任证书时设为 `false`（不影响 skopeo 同步 TLS 设置） |
 | `IMAGE_SEARCH_TIMEOUT` | `8` | 单次搜索 / 标签分页 / 镜像源探测请求的超时（秒，各源并发；标签页由前端允许最长 90 秒） |
-| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启 `/v1/search` 代理搜索） |
+| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`=`http`/`https`，同时控制 `/v1/search` 代理搜索协议；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启代理搜索） |
 | `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
@@ -135,6 +137,30 @@ export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"内部 Harbor","registry
 代理站。标签列表通过 Registry v2 / Docker Hub 标签 API 分页拉取到完整（最多 3000 个），
 前端可滚动查看与筛选全部已加载标签。接口与自动化语义见 [`frontend/public/llms-full.txt`](frontend/public/llms-full.txt) 的
 “Image search and mirror probing” 一节。
+
+### 内网 / 自签名证书环境
+
+这些公开镜像站与目录接口默认都走 **HTTPS**（不是 HTTP）；直接改成 HTTP 通常会被重定向回 HTTPS 或失败。
+如果内网通过代理网关访问公网并出现
+`CERTIFICATE_VERIFY_FAILED: self-signed certificate`，通常是代理替换了证书或使用了企业自签 CA：
+
+1. **推荐**：把企业的根 CA 证书挂载进容器，并通过 `SSL_CERT_FILE=/etc/ssl/certs/corporate-ca.crt`
+   指定（或安装到系统信任库）；aiohttp 的证书校验会使用它。
+2. **临时绕过**：设置 `IMAGE_SEARCH_TLS_VERIFY=false`，仅跳过镜像搜索/标签/可用性探测的证书校验；
+   不会修改 skopeo 同步任务的 TLS 设置。生产环境应优先使用 CA。
+3. **纯内网部署**：设置 `IMAGE_SEARCH_PUBLIC_SOURCES=false` 关闭 Docker Hub / Quay / GHCR / 渡渡鸟
+   公网来源；内网镜像站若使用 HTTP，可在 `IMAGE_SEARCH_MIRRORS` / `IMAGE_SEARCH_REGISTRIES` 中
+   设置 `"scheme": "http"`（Docker Hub 镜像站可加 `"search": true` 使用其 `/v1/search` 代理搜索）。
+   关闭公网来源后，如未配置任何代理搜索或自定义 Registry，搜索接口会返回 `IMAGE_SEARCH_NO_SOURCES`。
+
+```bash
+# 纯内网示例：只使用内部 Docker Hub 代理（HTTP）及其搜索接口 + 内部 Harbor
+export IMAGE_SEARCH_PUBLIC_SOURCES=false
+# 仅当内网 HTTPS 镜像站使用自签证书且无法安装 CA 时才建议关闭
+export IMAGE_SEARCH_TLS_VERIFY=false
+export IMAGE_SEARCH_MIRRORS='[{"id":"intranet-hub","name":"内网 Docker 代理","upstream":"dockerhub","registry":"mirror.intranet:5000","scheme":"http","search":true,"search_registry":"search.intranet:5000","search_name":"内网镜像搜索"}]'
+export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"内网 Harbor","registry":"harbor.intranet","scheme":"http"}]'
+```
 
 ## 开发
 

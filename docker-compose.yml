@@ -26,8 +26,16 @@ services:
       - REGISTRY_AUTH_FILE=/etc/skopeo/auth.json
       # Image search: Docker Hub / Quay / GHCR / configured Registry v2.
       - IMAGE_SEARCH_ENABLED=true
+      # Set false for intranet-only search with configured mirrors/registries.
+      - IMAGE_SEARCH_PUBLIC_SOURCES=true
+      # For intranet TLS interception, prefer a corporate CA via SSL_CERT_FILE:
+      # - SSL_CERT_FILE=/etc/ssl/certs/corporate-ca.crt
+      # (and mount the CA into /etc/ssl/certs/corporate-ca.crt). Set false only
+      # as a last resort; it skips verification for search HTTP, not skopeo sync.
+      - IMAGE_SEARCH_TLS_VERIFY=true
       - IMAGE_SEARCH_TIMEOUT=8
       # Empty = built-in proxies; none disables mirror probing; JSON array overrides.
+      # For an internal mirror, scheme "http" applies to Registry + /v1/search.
       - IMAGE_SEARCH_MIRRORS=
       # Extra searchable Registry v2 catalogs (JSON array), e.g. Harbor via /_catalog.
       - IMAGE_SEARCH_REGISTRIES=

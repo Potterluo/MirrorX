@@ -25,8 +25,8 @@ from app.features.images.config import (
     MAX_IMAGE_TAGS,
     MirrorSpec,
     SearchProviderSpec,
+    get_known_providers,
     get_mirrors,
-    get_search_providers,
 )
 from app.features.images.schemas import ImageLocationInfo
 
@@ -210,7 +210,7 @@ def resolve_reference(raw: str) -> ResolvedReference:
             {"reference": original},
         )
 
-    providers = {spec.id: spec for spec in get_search_providers()}
+    providers = {spec.id: spec for spec in get_known_providers()}
     mirrors = get_mirrors()
     allowed = [
         "docker.io",
@@ -256,7 +256,7 @@ def resolve_reference(raw: str) -> ResolvedReference:
 
 def build_locations(resolved: ResolvedReference) -> list[RegistryEndpoint]:
     """Return the canonical origin first, then configured mirrors for it."""
-    providers = {spec.id: spec for spec in get_search_providers()}
+    providers = {spec.id: spec for spec in get_known_providers()}
     provider = providers.get(resolved.upstream)
     if provider is None:
         raise _unsupported_registry_error(resolved.registry, [])
@@ -271,7 +271,7 @@ def build_locations(resolved: ResolvedReference) -> list[RegistryEndpoint]:
             probe_host=custom.registry,
             upstream=provider.id,
             scheme=custom.scheme,
-            tls_verify=custom.tls_verify,
+            tls_verify=settings.IMAGE_SEARCH_TLS_VERIFY and custom.tls_verify,
             description=custom.description,
         )
     else:
@@ -286,6 +286,7 @@ def build_locations(resolved: ResolvedReference) -> list[RegistryEndpoint]:
             registry=resolved.registry,
             probe_host=DOCKER_HUB_PROBE_HOST if resolved.upstream == "dockerhub" else resolved.registry,
             upstream=resolved.upstream,
+            tls_verify=settings.IMAGE_SEARCH_TLS_VERIFY,
             description=provider.description,
         )
 
@@ -307,7 +308,7 @@ def _mirror_endpoint(mirror: MirrorSpec) -> RegistryEndpoint:
         probe_host=mirror.registry,
         upstream=mirror.upstream,
         scheme=mirror.scheme,
-        tls_verify=True,
+        tls_verify=settings.IMAGE_SEARCH_TLS_VERIFY,
         description=mirror.description,
     )
 
@@ -331,7 +332,7 @@ def find_location(resolved: ResolvedReference, source_id: str | None) -> Registr
 
 
 def get_directory_provider_spec(provider_id: str) -> SearchProviderSpec | None:
-    return next((spec for spec in get_search_providers() if spec.id == provider_id), None)
+    return next((spec for spec in get_known_providers() if spec.id == provider_id), None)
 
 
 # ── Auth-file credentials ──────────────────────────────────────
