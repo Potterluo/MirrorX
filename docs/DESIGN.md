@@ -1141,7 +1141,7 @@ sequenceDiagram
 | 接口 | 说明 |
 |---|---|
 | `GET /api/images/sources` | 当前启用的搜索来源与代理镜像站列表；`IMAGE_SEARCH_ENABLED=false` 时返回 `enabled=false` |
-| `GET /api/images/search?q=...&source=...&page=1&page_size=12` | 并发查询所选来源。`source` 省略或为 `all` 时查询全部；也可传逗号分隔的来源 id。每来源独立分页，结果按名次交错并按规范引用去重（保留 provider 顺序中的首个代表）；某来源失败写入 `sources[].status="error"`，不回滚其它来源 |
+| `GET /api/images/search?q=...&source=...&page=1&page_size=12` | 并发查询所选来源。`source` 省略或为 `all` 时查询全部；也可传逗号分隔的来源 id。每来源独立分页，结果按名次交错并按规范引用去重（保留 provider 顺序中的首个代表）；某来源失败写入 `sources[].status="error"`，不回滚其它来源。Web 端只展示成功来源的计数，不展示来源失败信息或底层技术错误；全部来源失败或请求失败时显示通用的空态/重试提示 |
 | `GET /api/images/tags?reference=...&source=...` | 分页拉取仓库全部标签（上限 3000，`latest` 优先、自然版本倒序）；仅当超过安全上限时 `truncated=true`。不指定 `source` 时 Docker Hub 优先用其标签 API，其它情况在官方源与镜像站间并发兜底 |
 | `GET /api/images/availability?reference=...&tag=...` | 对官方源与当前 upstream 下的所有已配置代理站并发执行 manifest HEAD（405 时回退 GET）。`available=true/false/null` 区分存在、明确不可用、检测失败（超时/5xx），`latency_ms` 仅供排序参考 |
 

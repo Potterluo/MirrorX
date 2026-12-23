@@ -22,7 +22,6 @@ import {
   RefreshCwIcon,
   SearchIcon,
   StarIcon,
-  TriangleAlertIcon,
 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
@@ -119,9 +118,6 @@ function AvailabilityRow({
           <span className="shrink-0 tabular-nums">{row.latency_ms} ms</span>
         ) : null}
       </div>
-      {row.error ? (
-        <p className="break-words text-[11px] leading-4 text-destructive/90">{row.error}</p>
-      ) : null}
       <div className="flex justify-end">
         <Button
           type="button"
@@ -401,14 +397,10 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
 
   if (sourcesQuery.isError) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-8 text-center">
-        <TriangleAlertIcon className="size-6 text-destructive" />
-        <div className="text-sm font-medium">镜像搜索配置加载失败</div>
-        <p className="text-xs text-muted-foreground">
-          {sourcesQuery.error instanceof Error
-            ? sourcesQuery.error.message
-            : '无法连接后端服务，请稍后重试'}
-        </p>
+      <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-8 text-center">
+        <PackageIcon className="size-6 text-muted-foreground/60" />
+        <div className="text-sm font-medium">镜像搜索暂时不可用</div>
+        <p className="text-xs text-muted-foreground">请稍后重试。</p>
         <Button type="button" size="sm" variant="outline" onClick={() => void sourcesQuery.refetch()}>
           <RefreshCwIcon />
           重试
@@ -439,8 +431,8 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     );
   }
 
-  const errors =
-    searchData?.sources.filter((status) => status.status === 'error') ?? [];
+  const okSources =
+    searchData?.sources.filter((status) => status.status === 'ok') ?? [];
   const hasSearched = !!criteria;
   const isInitialLoading = searchQuery.isLoading && !searchData;
   const allFailed =
@@ -524,22 +516,18 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
           data-testid="image-search-results-column"
           className="flex min-h-0 min-w-0 flex-col gap-2"
         >
-          {hasSearched && searchData ? (
+          {hasSearched && searchData && okSources.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              {searchData.sources.map((status) => (
+              {okSources.map((status) => (
                 <Badge
                   key={status.id}
-                  variant={status.status === 'ok' ? 'muted' : 'destructive'}
+                  variant="muted"
                   className="font-normal"
-                  title={status.error ?? `${status.elapsed_ms} ms`}
+                  title={`${status.elapsed_ms} ms`}
                 >
-                  {status.status === 'ok' ? (
-                    <span>
-                      {status.name} · {status.count}
-                    </span>
-                  ) : (
-                    <span>{status.name} · 失败</span>
-                  )}
+                  <span>
+                    {status.name} · {status.count}
+                  </span>
                 </Badge>
               ))}
               <span className="ml-auto text-[11px] text-muted-foreground">
@@ -559,13 +547,11 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
               ))}
             </div>
           ) : searchQuery.isError ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-10 text-center">
-              <TriangleAlertIcon className="size-6 text-destructive" />
-              <div className="text-sm font-medium">搜索请求失败</div>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-4 py-10 text-center">
+              <PackageIcon className="size-6 text-muted-foreground/60" />
+              <div className="text-sm font-medium">搜索暂时不可用</div>
               <p className="max-w-md text-xs leading-5 text-muted-foreground">
-                {searchQuery.error instanceof Error
-                  ? searchQuery.error.message
-                  : '无法完成搜索，请稍后重试'}
+                请稍后重试，或切换其他来源再试。
               </p>
               <Button type="button" size="sm" variant="outline" onClick={() => void searchQuery.refetch()}>
                 <RefreshCwIcon />
@@ -573,16 +559,12 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
               </Button>
             </div>
           ) : hasSearched && allFailed ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-10 text-center">
-              <TriangleAlertIcon className="size-6 text-destructive" />
-              <div className="text-sm font-medium">所有搜索来源均不可用</div>
-              <div className="space-y-1 text-xs leading-5 text-muted-foreground">
-                {errors.map((status) => (
-                  <p key={status.id}>
-                    {status.name}：{status.error ?? '请求失败'}
-                  </p>
-                ))}
-              </div>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-4 py-10 text-center">
+              <PackageIcon className="size-6 text-muted-foreground/60" />
+              <div className="text-sm font-medium">暂时没有可用的搜索结果</div>
+              <p className="max-w-md text-xs leading-5 text-muted-foreground">
+                搜索来源暂时不可用，请稍后重试或切换其他来源。
+              </p>
               <Button type="button" size="sm" variant="outline" onClick={() => void searchQuery.refetch()}>
                 <RefreshCwIcon />
                 重试
@@ -617,14 +599,6 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
                   />
                 ))}
               </div>
-              {errors.length > 0 ? (
-                <p className="text-[11px] leading-4 text-destructive">
-                  部分来源失败：
-                  {errors
-                    .map((status) => `${status.name}（${status.error ?? '请求失败'}）`)
-                    .join('；')}
-                </p>
-              ) : null}
               <div className="flex items-center justify-between gap-2 border-t pt-2">
                 <span className="text-[11px] text-muted-foreground">
                   {criteria?.source === 'all' ? '各来源独立分页' : '按来源分页'}
@@ -847,9 +821,7 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
 
               {checkMutation.isError ? (
                 <p role="alert" className="break-words text-[11px] leading-4 text-destructive">
-                  {checkMutation.error instanceof Error
-                    ? checkMutation.error.message
-                    : '镜像源检测失败'}
+                  镜像源检测暂时失败，请稍后重试。
                 </p>
               ) : null}
 

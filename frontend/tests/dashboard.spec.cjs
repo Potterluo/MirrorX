@@ -1289,6 +1289,7 @@ test.describe("MirrorX Dashboard", () => {
     await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("可用");
     await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("已选用");
     await expect(page.locator('[data-availability-id="docker-daocloud"]')).toContainText("不可用");
+    await expect(page.getByText("镜像或标签不存在")).toHaveCount(0);
     await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.1ms.run/library/nginx:latest");
     expect(availabilityQueries[0]).toContain("reference=docker.io%2Flibrary%2Fnginx");
     expect(availabilityQueries[0]).toContain("tag=latest");
@@ -1322,7 +1323,7 @@ test.describe("MirrorX Dashboard", () => {
     expect(created[0].task_type).toBe("once");
   });
 
-  test("new-task search tab shows provider failures and supports changing tag and source", async ({ page }) => {
+  test("new-task search tab hides failed providers and supports changing tag and source", async ({ page }) => {
     const availabilityForTag = (url) => {
       const requestedTag = url.searchParams.get("tag") || "latest";
       return {
@@ -1357,7 +1358,9 @@ test.describe("MirrorX Dashboard", () => {
 
     await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).toBeVisible();
     await expect(page.getByText("Docker Hub · 1", { exact: true })).toBeVisible();
-    await expect(page.getByText("部分来源失败：Quay.io（Quay 暂时不可用）")).toBeVisible();
+    await expect(page.getByText(/部分来源失败/)).toHaveCount(0);
+    await expect(page.getByText("Quay 暂时不可用")).toHaveCount(0);
+    await expect(page.getByText("Quay.io · 失败")).toHaveCount(0);
     expect(imageSearchQueries).toHaveLength(1);
 
     await page.getByLabel("镜像搜索来源").click();
@@ -1480,5 +1483,64 @@ test.describe("MirrorX Dashboard", () => {
     await page.getByRole("tab", { name: "搜索镜像" }).click();
     await expect(page.getByText("未配置可用的镜像搜索来源")).toBeVisible();
     await expect(page.getByText(/IMAGE_SEARCH_PUBLIC_SOURCES=false/)).toBeVisible();
+  });
+
+  test("hides provider failures when every search source fails", async ({ page }) => {
+    await mockApi(page, {
+      imageSearch: {
+        ...IMAGE_SEARCH,
+        results: [],
+        has_more: false,
+        sources: [
+          {
+            id: "dockerhub",
+            name: "Docker Hub",
+            status: "error",
+            count: 0,
+            total: null,
+            has_more: false,
+            error: "Docker Hub 搜索接口返回 HTTP 504",
+            elapsed_ms: 8000,
+          },
+          {
+            id: "quay",
+            name: "Quay.io",
+            status: "error",
+            count: 0,
+            total: null,
+            has_more: false,
+            error: "Quay 暂时不可用",
+            elapsed_ms: 8000,
+          },
+        ],
+      },
+    });
+    await page.goto("/");
+    await openImageSearch(page);
+    await page.getByLabel("搜索镜像仓库").fill("nginx");
+    await page.getByLabel("搜索镜像仓库").press("Enter");
+
+    await expect(page.getByText("暂时没有可用的搜索结果")).toBeVisible();
+    await expect(page.getByText(/HTTP 504/)).toHaveCount(0);
+    await expect(page.getByText("Quay 暂时不可用")).toHaveCount(0);
+    await expect(page.getByText("Docker Hub · 失败")).toHaveCount(0);
+    await expect(page.getByText(/部分来源失败/)).toHaveCount(0);
+  });
+
+  test("hides raw details when the search request itself fails", async ({ page }) => {
+    await mockApi(page);
+    await page.route("**/api/images/search**", (route) =>
+      route.fulfill({
+        status: 504,
+        json: { detail: "Docker Hub 搜索接口返回 HTTP 504" },
+      }),
+    );
+    await page.goto("/");
+    await openImageSearch(page);
+    await page.getByLabel("搜索镜像仓库").fill("nginx");
+    await page.getByLabel("搜索镜像仓库").press("Enter");
+
+    await expect(page.getByText("搜索暂时不可用")).toBeVisible();
+    await expect(page.getByText(/HTTP 504|Docker Hub 搜索接口返回/)).toHaveCount(0);
   });
 });
