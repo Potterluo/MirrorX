@@ -389,7 +389,7 @@ export function ModelDownloadForm({
       ) : null}
 
       <p className="rounded-md border bg-secondary/50 px-3 py-2 text-xs leading-5 text-muted-foreground">
-        目标根目录固定为模型库根目录，仅允许写入直接一级的新目录；不会覆盖已有非受管目录。Token 只用于本次任务，不写入任务参数、数据库、日志或清单。
+        只写入模型库根目录下的一级新目录，不覆盖已有目录；Token 不保存。
       </p>
     </>
   );

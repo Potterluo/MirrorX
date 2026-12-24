@@ -16,7 +16,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
   ShieldCheckIcon,
-  SparklesIcon,
+  ThumbsUpIcon,
   XIcon,
 } from 'lucide-react';
 
@@ -562,7 +562,6 @@ export function ModelsPage({
       <div className="page-head">
         <div>
           <h1 className="page-title">模型</h1>
-          <p className="page-sub">模型库索引与完整性校验，Hugging Face / ModelScope 在线搜索与热榜。</p>
         </div>
         <div className="page-actions">
           {root ? (
@@ -587,10 +586,6 @@ export function ModelsPage({
 
       {tab === 'search' ? (
         <div>
-          <div className="discovery-head">
-            <div className="discovery-title"><SearchIcon size={15} /> 在线搜索</div>
-            <div className="discovery-meta"><span className="dot" /><span>Hugging Face · ModelScope · 仅用于发现与预填下载</span></div>
-          </div>
           {searchQuery ? (
             <div>
               <div className="discover-search-bar">
@@ -612,7 +607,7 @@ export function ModelsPage({
               {searchError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{searchError}</span></div> : null}
               {searchResult?.notice ? <p className="panel-note">{searchResult.notice}</p> : null}
               {searchResult?.errors?.length ? <p className="panel-note">{searchResult.errors.map((item) => `${item.provider}: ${item.message}`).join('；')}</p> : null}
-              {searchLoading && !searchResult ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>{discoverProvider === 'all' ? '正在搜索双平台模型…' : `正在搜索 ${providerLabel(discoverProvider)} 模型…`}</strong><p>{discoverProvider === 'all' ? '将并行查询 Hugging Face 与 ModelScope，部分平台失败也会返回另一平台结果。' : '仅查询所选来源；可随时在上方搜索框旁切换来源。'}</p></div> : null}
+              {searchLoading && !searchResult ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在搜索模型…</strong></div> : null}
               {!searchLoading && searchResult && searchResult.items.length === 0 ? (
                 <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有找到匹配的模型</strong><p>试试仓库 ID、模型名或更短的关键词。</p></div>
               ) : null}
@@ -631,7 +626,7 @@ export function ModelsPage({
               </span>
               <h2 className="mt-3 text-sm font-semibold text-foreground">搜索 Hugging Face 与 ModelScope 模型</h2>
               <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-muted-foreground">
-                在上方搜索框输入模型名、仓库 ID 或关键词，即可同时检索公开模型并预填下载；不会自动发起在线请求。
+                输入模型名、仓库 ID 或关键词开始搜索。
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <span className="mr-1 text-[11px] text-muted-foreground">常用搜索</span>
@@ -655,9 +650,9 @@ export function ModelsPage({
       ) : tab === 'hot' ? (
         <div>
           <div className="discovery-head">
-            <div className="discovery-title"><SparklesIcon size={15} /> 双平台热榜</div>
+            <div className="discovery-title">双平台热榜</div>
             <div className="discovery-meta">
-              <span className="dot" /><span>Hugging Face 近 7 天 Trending · ModelScope 官方趋势</span>
+              <span>Hugging Face 近 7 天 Trending · ModelScope 官方趋势</span>
               {hotQuery ? <span className="text-muted-foreground">· 本地筛选「{hotQuery}」：{hotFilteredCount} / {hotTotalLoaded} 条</span> : null}
               <button type="button" className="btn btn-secondary btn-sm" disabled={hotLoading} onClick={() => setHotTick((value) => value + 1)}>
                 <RefreshCwIcon size={13} className={hotLoading ? 'spin' : ''} />刷新热榜
@@ -665,7 +660,7 @@ export function ModelsPage({
             </div>
           </div>
           {hotError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{hotError}</span></div> : null}
-          {hotLoading && !hotHf && !hotMs ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取双平台热榜…</strong><p>公网接口可能受网络与限流影响，仅影响在线热榜，不影响本地模型库。</p></div> : null}
+          {hotLoading && !hotHf && !hotMs ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取热榜…</strong></div> : null}
           <div className="hot-grid">
             {hotHf ? (
               <HotCard
@@ -1104,7 +1099,7 @@ function DiscoveryCard({ item, onDownload }: { item: DiscoveryModel; onDownload:
             <span className="inline-block min-w-[6ch] font-mono text-xs font-medium leading-5 tabular-nums text-foreground">{downloads}</span>
           </span>
           <span className="inline-flex items-center gap-1" title={`点赞数 ${likes}`}>
-            <SparklesIcon size={13} aria-hidden="true" className="shrink-0" />
+            <ThumbsUpIcon size={13} aria-hidden="true" className="shrink-0" />
             <span className="sr-only">点赞数 </span>
             <span className="inline-block min-w-[6ch] font-mono text-xs font-medium leading-5 tabular-nums text-foreground">{likes}</span>
           </span>

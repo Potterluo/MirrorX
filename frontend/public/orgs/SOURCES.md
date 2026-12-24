@@ -49,8 +49,7 @@
 | [`hunyuan.svg`](./hunyuan.svg) | Hunyuan | `@lobehub/icons-static-svg@1.107.0` · `hunyuan-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/hunyuan-color.svg) | MIT | 彩色变体，保留原品牌色 |
 | [`huawei.svg`](./huawei.svg) | Huawei | `@lobehub/icons-static-svg@1.107.0` · `huawei-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/huawei-color.svg) | MIT | 彩色变体，保留原品牌色 |
 | [`deepseek.svg`](./deepseek.svg) | DeepSeek | `@lobehub/icons-static-svg@1.107.0` · `deepseek-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/deepseek-color.svg) | MIT | 彩色变体，保留原品牌色 |
-| [`zhipu.svg`](./zhipu.svg) | Zhipu AI (Z.ai / GLM) | `@lobehub/icons-static-svg@1.107.0` · `zhipu-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/zhipu-color.svg) | MIT | 彩色变体，保留原品牌色 |
-| [`chatglm.svg`](./chatglm.svg) | ChatGLM (THUDM) | `@lobehub/icons-static-svg@1.107.0` · `chatglm-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/chatglm-color.svg) | MIT | 彩色变体（含渐变/裁剪定义），保留原品牌色 |
+| [`zai.svg`](./zai.svg) | Z.ai (GLM) | 项目内 `public/families/glm.svg`（`@lobehub/icons-static-svg` 来源的 Z.ai glyph），加 48×48 浅色圆角底块 | — | MIT | 单色 glyph 固定 #111111；Zhipu AI / Z.ai / GLM / ChatGLM / THUDM 作者统一使用 |
 | [`kimi.svg`](./kimi.svg) | Kimi (Moonshot AI) | `@lobehub/icons-static-svg@1.107.0` · `kimi-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/kimi-color.svg) | MIT | 彩色变体，其中 `currentColor` 固定为 #111827，保留原品牌色 |
 | [`minimax.svg`](./minimax.svg) | MiniMax | `@lobehub/icons-static-svg@1.107.0` · `minimax-color.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/minimax-color.svg) | MIT | 彩色变体（含渐变/裁剪定义），保留原品牌色 |
 | [`xai.svg`](./xai.svg) | xAI | `@lobehub/icons-static-svg@1.107.0` · `xai.svg` | [上游 SVG](https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/xai.svg) | MIT | 单色（`currentColor`）glyph 固定为墨色 #111827，置于浅色底块 |
@@ -84,13 +83,13 @@
 
 以下组织在我们采用的公开图标包中没有独立的官方企业标志，因此采用其**公开的模型 / 产品品牌标识**作代理；它们不是伪造的官方企业 logo，也不代表这些品牌只做该产品：
 
-- **THUDM（智谱 AI / Z.ai / GLM）**：`chatglm.svg` 使用 THUDM / 智谱的 ChatGLM 品牌标识代表 `thudm`、`thu-dm` 等作者；`zhipu.svg` 使用 Zhipu 图标代表 `zhipu`、`ZhipuAI`、`zai-org`、`Z.ai` 等。
+- **THUDM（智谱 AI / Z.ai / GLM）**：`zai.svg` 使用 Z.ai 品牌标识，统一代表 `thudm`、`thu-dm`、`chatglm`、`zhipu`、`ZhipuAI`、`zai-org`、`Z.ai` 等作者（与本地模型家族 GLM 的 Z.ai 图标保持一致）。
 - **Shanghai AI Lab / 上海人工智能实验室**：这里没有独立的实验室图标，`internlm.svg` 使用该实验室的 InternLM 模型品牌标识，覆盖 `internlm`、`InternLM`、`InternVL`、`OpenGVLab`、`Shanghai_AI_Laboratory` 等作者。
 - **Shengshu / 生数科技**：这里没有独立的企业图标，`vidu.svg` 使用其 Vidu 模型品牌标识，覆盖 `ShengshuAI`、`shengshu`、`vidu` 等。
 - **iFlytek / 科大讯飞**：使用其开放平台 `iflytekcloud` 的彩色标识，覆盖 `iFlytek`、`xfyun`、`xunfei` 等作者。
 - **Inclusion AI**：`ling.svg` 使用其开源的 Ling 模型品牌标识，覆盖 `inclusionAI`、`Ling` 等；集团层面另有 `antgroup.svg` 对应 `Ant Group`。
 - **ByteDance**：`bytedance.svg` 为公司标识；`doubao.svg` 为豆包模型品牌，分别覆盖 `ByteDance` / `ByteDance-Seed` 与 `Doubao` 等作者。
-- **Tencent**：`tencent.svg` 为腾讯标识，`hunyuan.svg` 为混元模型标识；`Tencent-Hunyuan` 归到腾讯标识，`hunyuan` 归到混元标识。
+- **Tencent**：`tencent.svg` 为腾讯标识，`hunyuan.svg` 为混元模型标识；`Tencent-Hunyuan`、`hunyuan` 等混元系列作者统一使用混元标识。
 - **Alibaba**：`alibaba.svg` 为阿里巴巴标识，`qwen.svg` 为通义千问标识；`Qwen`、`Tongyi-MAI`、`Tongyi` 等归到 Qwen 标识。
 - **Google DeepMind**：`deepmind.svg` 使用 DeepMind 标识覆盖 `google-deepmind`，其余 `google` 系作者使用 `google.svg`。
 

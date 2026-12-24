@@ -59,7 +59,6 @@ export default function App() {
   const [imageTab, setImageTab] = useState<ImageTab>(initialRoute.imageTab);
   const [modelSearch, setModelSearch] = useState('');
   const [imageSearch, setImageSearch] = useState('');
-  const [downloadTick, setDownloadTick] = useState(0);
   const [modelDiscoverProvider, setModelDiscoverProvider] = useState<ModelSourceValue>('all');
   const [filters, setFilters] = useState<TaskFilters>({
     search: '',
@@ -525,11 +524,6 @@ export default function App() {
           : imageTab === 'registry'
             ? '过滤已知 Registry 引用…'
             : '过滤本地镜像包、镜像引用或 digest…';
-  const primaryLabel = appPage === 'tasks' ? '新任务' : appPage === 'models' ? '下载模型' : '导出离线包';
-  const handlePagePrimary = () => {
-    if (appPage === 'models') setDownloadTick((value) => value + 1);
-  };
-
   const version = healthQuery.data?.version;
   const serviceState = healthQuery.isPending ? 'loading' : healthQuery.isError ? 'error' : 'ok';
 
@@ -548,13 +542,11 @@ export default function App() {
         page={appPage}
         onNavigate={(next) => navigate(next)}
         placeholder={contextPlaceholder}
-        hidePrimary={appPage === 'images'}
         searchAddon={
           appPage === 'models' && modelTab === 'search' ? (
             <ModelSourceSelect value={modelDiscoverProvider} onChange={setModelDiscoverProvider} />
           ) : undefined
         }
-        {...(appPage === 'models' ? { primaryLabel, onPrimary: handlePagePrimary, primaryDisabled: false } : {})}
       />
 
       {appPage === 'tasks' ? (
@@ -634,7 +626,7 @@ export default function App() {
               setModelTab(next);
               navigate('models', next === 'search' ? 'search' : next === 'hot' ? 'hot' : '');
             }}
-            openDownloadTick={downloadTick}
+            openDownloadTick={0}
           />
         </div>
       ) : (

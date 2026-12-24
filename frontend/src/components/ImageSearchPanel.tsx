@@ -597,7 +597,7 @@ export function ImageSearchPanel({
   async function handleExportBundle() {
     if (!selected || !isTagValid || exporting || inspectingPlatforms) return;
     if (exportDisabled) {
-      setExportError('未配置 IMAGE_STORE_PATH 或存储路径为空，暂不能导出离线镜像包。');
+    setExportError('离线包存储目录未配置，暂不能导出。');
       return;
     }
     const image = effectiveImage;
@@ -943,7 +943,7 @@ export function ImageSearchPanel({
                 )}
               >
               <div className="space-y-1">
-                <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                <div className="text-[11px] text-muted-foreground">
                   已选镜像
                 </div>
                 <code className="block break-all rounded-md bg-background px-2 py-1.5 font-mono text-xs">
@@ -1116,13 +1116,8 @@ export function ImageSearchPanel({
                           <DownloadIcon className="size-3.5 text-primary" />
                           离线导出
                         </div>
-                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
-                          探测镜像架构后可按需选择单个架构；不选则按全部架构导出 tar + sidecar。
-                        </p>
+                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">可选架构；不选则导出全部。</p>
                       </div>
-                      <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px] font-normal">
-                        tar + sidecar
-                      </Badge>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -1183,7 +1178,7 @@ export function ImageSearchPanel({
                     ) : null}
                     {exportDisabled ? (
                       <p role="status" className="text-[11px] leading-4 text-warning">
-                        未配置 IMAGE_STORE_PATH 或存储路径为空，暂不能导出离线镜像包。
+                        离线包存储目录未配置，暂不能导出。
                       </p>
                     ) : null}
                     {exportError ? (

@@ -249,6 +249,8 @@ test.describe("MirrorX artifact console", () => {
   test("model search source selector switches provider and discovery uses organisation icons", async ({ page }) => {
     const state = await mockApi(page);
     await page.goto("/#/models/search");
+    await expect(page.getByRole("button", { name: "新任务", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "下载模型", exact: true })).toHaveCount(0);
     const sourceSelect = page.getByRole("combobox", { name: "选择模型搜索来源" });
     await expect(sourceSelect).toBeVisible();
     await sourceSelect.click();
@@ -263,6 +265,10 @@ test.describe("MirrorX artifact console", () => {
     const state = await mockApi(page);
     await page.goto("/#/images");
     await expect(page.getByRole("heading", { name: "镜像" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "新任务", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "新任务", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
     await expect(page.getByRole("tab", { name: "镜像搜索" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByLabel("搜索镜像仓库")).toHaveCount(0);
     await page.getByPlaceholder("搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…").fill("nginx");

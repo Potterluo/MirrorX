@@ -79,7 +79,7 @@ export function CommandBar({
   const primaryActionDisabled = onPrimary ? primaryDisabled : createDisabled;
 
   return (
-    <header className="sticky top-0 z-40 shrink-0 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90">
+    <header className="sticky top-0 z-40 shrink-0 border-b bg-background">
       <div className="mx-auto flex min-h-16 w-full max-w-[1600px] flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
         <div className="flex select-none items-center gap-2.5">
           <img src="/icon.svg" alt="MirrorX" className="size-6" />

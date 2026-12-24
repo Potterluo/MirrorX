@@ -246,10 +246,6 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
       <div className="page-head">
         <div>
           <h1 className="page-title">镜像</h1>
-          <p className="page-sub">镜像摆渡任务在「摆渡任务」台账中执行；这里提供在线镜像搜索、已知 Registry 引用与本地离线镜像包。</p>
-        </div>
-        <div className="page-actions">
-          <span className="chip chip-outline"><ServerIcon size={12} /> 已知 Registry {registries.length || '—'}</span>
         </div>
       </div>
       <div className="subtabs" role="tablist" aria-label="镜像视图">
@@ -260,16 +256,6 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
 
       {activeTab === 'search' ? (
         <div className="space-y-3 pt-3">
-          <div className="space-y-1 text-xs leading-5 text-muted-foreground">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <SearchIcon size={14} className="shrink-0 text-primary" />
-              <span className="font-medium text-foreground">在线镜像搜索</span>
-              <span>通过上游搜索 API（Docker Hub / Quay / GHCR 与已配置搜索源）查询镜像目录；顶部输入后自动搜索，选中后可设置标签、探测镜像源并同步，或直接导出离线镜像包。</span>
-            </div>
-            <p className="text-[11px] leading-5">
-              「Registry 浏览」只读展示 MirrorX 已知引用与标签缓存，不是在线搜索；「本地镜像包」是已经导出到本机 IMAGE_STORE_PATH 的 tar + sidecar。
-            </p>
-          </div>
           <ImageSearchPanel
             externalQuery={search}
             hideSearchBar
@@ -293,7 +279,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
           {!storeEnabled ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>IMAGE_STORE_PATH 未配置或为空，暂不能导出离线镜像包；原有镜像摆渡任务仍然可用。</span></div> : null}
           <div className="toolbar">
             <span className="toolbar-label">
-              本地镜像包由「镜像搜索」中的离线导出生成，保留 OCI layout、tar 与 bundle.json sidecar；存储根由环境变量 IMAGE_STORE_PATH 控制（当前 {storePath || '未配置'}），留空时不能导出。本期只提供导出，不提供导入或推送到 Registry。
+              由镜像搜索导出，保存在 {storePath || '未配置'}。仅支持导出。
             </span>
             <span style={{ flex: 1 }} />
             <Button type="button" size="sm" variant="outline" disabled={bundlesLoading} onClick={() => setReloadTick((value) => value + 1)}><RefreshCwIcon size={13} className={bundlesLoading ? 'spin' : ''} />刷新</Button>
@@ -337,7 +323,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
             <div className="empty">
               <span className="empty-icon"><PackageIcon size={17} /></span>
               <strong>还没有离线镜像包</strong>
-              <p>在「镜像搜索」中选择镜像、探测并选择架构后导出离线包；导出任务由统一队列执行，产物保存在 IMAGE_STORE_PATH 控制的本机存储根目录下。</p>
+              <p>在「镜像搜索」中选择镜像并导出，生成的离线包会显示在这里。</p>
             </div>
           )}
         </div>
@@ -348,24 +334,9 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
             <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b>已知镜像引用</span>
             <span className="chip chip-outline"><ServerIcon size={11} />已知引用只读视图</span>
           </div>
-          <div className="mb-3 rounded-xl border bg-card p-3.5 shadow-sm">
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><ServerIcon size={15} /></span>
-              <div className="min-w-0 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-foreground">Registry 浏览与在线搜索的区别</span>
-                  <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal">已知引用与标签缓存</Badge>
-                  <Badge variant="muted" className="h-5 px-1.5 text-[10px] font-normal">不是在线搜索</Badge>
-                </div>
-                <p className="text-[11px] leading-5 text-muted-foreground">
-                  当前页只读展示 MirrorX 本地已知引用与标签缓存：来源为 <code className="font-mono">MANAGED_REGISTRIES</code> 环境变量配置与已有镜像同步 / 离线导出任务中的引用，不是全量远端 Registry 枚举，也不是在线搜索。刷新按钮只更新已知仓库的 tags 缓存，不新增 Registry 行。
-                </p>
-                <p className="text-[11px] leading-5 text-muted-foreground">
-                  <span className="font-medium text-foreground">在线搜索</span>通过上游搜索 API（Docker Hub / Quay / GHCR 与已配置搜索源）检索镜像目录，请切到「镜像搜索」并从顶部搜索框输入。<code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）仅用于 skopeo / 镜像搜索鉴权，不是 Registry 清单来源。
-                </p>
-              </div>
-            </div>
-          </div>
+          <p className="panel-note mb-3">
+            只读展示 <code className="font-mono">MANAGED_REGISTRIES</code> 与已有任务 / 离线包引用；刷新仅更新标签缓存，不枚举远端仓库，也不是在线搜索。<code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）仅用于鉴权。
+          </p>
           {registryNotice ? <p className="panel-note" style={{ marginBottom: 8 }}>{registryNotice}</p> : null}
           {registryError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{registryError}</span></div> : null}
           <div className="toolbar">
@@ -375,7 +346,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
             <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="只更新已引用仓库的 tags 缓存，不枚举远端全部仓库，也不新增 Registry 行" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新已知仓库标签</Button>
           </div>
           {registries.length === 0 ? (
-            <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有已知 Registry</strong><p>Registry 列表来自 MANAGED_REGISTRIES 配置（逗号或 JSON 主机列表）与已有镜像同步 / 离线导出引用；auth.json 只用于凭据，不提供清单。配置 MANAGED_REGISTRIES 或创建镜像同步任务后再回来查看。</p></div>
+            <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有已知 Registry</strong><p>配置 MANAGED_REGISTRIES 或创建镜像任务后，这里会显示已知引用。</p></div>
           ) : (
             <div className="registry-layout">
               <aside className="registry-list" aria-label="Registry 列表">

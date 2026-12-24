@@ -151,10 +151,10 @@ export const ORG_ICON_MAP: Readonly<Record<string, string>> = Object.freeze({
   'doubao-ai': `${ORG_ICON_ROOT}/doubao.svg`,
   'doubaoai': `${ORG_ICON_ROOT}/doubao.svg`,
 
-  // Tencent → /orgs/tencent.svg
+  // Tencent → /orgs/tencent.svg；混元系列默认使用 Hunyuan 标识
   'tencent': `${ORG_ICON_ROOT}/tencent.svg`,
-  'tencent-hunyuan': `${ORG_ICON_ROOT}/tencent.svg`,
-  'tencenthunyuan': `${ORG_ICON_ROOT}/tencent.svg`,
+  'tencent-hunyuan': `${ORG_ICON_ROOT}/hunyuan.svg`,
+  'tencenthunyuan': `${ORG_ICON_ROOT}/hunyuan.svg`,
   'tencent-ai-lab': `${ORG_ICON_ROOT}/tencent.svg`,
   'tencentailab': `${ORG_ICON_ROOT}/tencent.svg`,
   'tencentai': `${ORG_ICON_ROOT}/tencent.svg`,
@@ -178,21 +178,21 @@ export const ORG_ICON_MAP: Readonly<Record<string, string>> = Object.freeze({
   'deepseek-ai': `${ORG_ICON_ROOT}/deepseek.svg`,
   'deepseekai': `${ORG_ICON_ROOT}/deepseek.svg`,
 
-  // Zhipu AI (Z.ai / GLM) → /orgs/zhipu.svg
-  'zhipu': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'zhipuai': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'zhipu-ai': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'zai': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'z-ai': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'zai-org': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'zaiorg': `${ORG_ICON_ROOT}/zhipu.svg`,
-  'z-ai-org': `${ORG_ICON_ROOT}/zhipu.svg`,
+  // Zhipu AI / Z.ai / GLM → 默认统一使用 Z.ai 标识
+  'zhipu': `${ORG_ICON_ROOT}/zai.svg`,
+  'zhipuai': `${ORG_ICON_ROOT}/zai.svg`,
+  'zhipu-ai': `${ORG_ICON_ROOT}/zai.svg`,
+  'zai': `${ORG_ICON_ROOT}/zai.svg`,
+  'z-ai': `${ORG_ICON_ROOT}/zai.svg`,
+  'zai-org': `${ORG_ICON_ROOT}/zai.svg`,
+  'zaiorg': `${ORG_ICON_ROOT}/zai.svg`,
+  'z-ai-org': `${ORG_ICON_ROOT}/zai.svg`,
 
-  // ChatGLM (THUDM) → /orgs/chatglm.svg
-  'thudm': `${ORG_ICON_ROOT}/chatglm.svg`,
-  'thu-dm': `${ORG_ICON_ROOT}/chatglm.svg`,
-  'chatglm': `${ORG_ICON_ROOT}/chatglm.svg`,
-  'chat-glm': `${ORG_ICON_ROOT}/chatglm.svg`,
+  // ChatGLM / THUDM → 统一归入 Z.ai 标识
+  'thudm': `${ORG_ICON_ROOT}/zai.svg`,
+  'thu-dm': `${ORG_ICON_ROOT}/zai.svg`,
+  'chatglm': `${ORG_ICON_ROOT}/zai.svg`,
+  'chat-glm': `${ORG_ICON_ROOT}/zai.svg`,
 
   // Kimi (Moonshot AI) → /orgs/kimi.svg
   'kimi': `${ORG_ICON_ROOT}/kimi.svg`,
