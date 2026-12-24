@@ -107,7 +107,7 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `IMAGE_SEARCH_PUBLIC_SOURCES` | `true` | 是否包含内置公网来源（Docker Hub / Quay / GHCR / 渡渡鸟）。内网可设 `false`，仅使用配置的代理搜索与自定义 Registry |
 | `IMAGE_SEARCH_TLS_VERIFY` | `true` | 是否校验镜像搜索的 HTTPS 证书。内网 TLS 拦截/自签环境优先安装企业根证书并设置 `SSL_CERT_FILE`；仅在无法信任证书时设为 `false`（不影响 skopeo 同步 TLS 设置） |
 | `IMAGE_SEARCH_TIMEOUT` | `8` | 单次搜索 / 标签分页 / 镜像源探测请求的超时（秒，各源并发；标签页由前端允许最长 90 秒） |
-| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`=`http`/`https`，同时控制 `/v1/search` 代理搜索协议；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启代理搜索） |
+| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表（不含轩辕下载镜像源，但搜索源保留轩辕镜像搜索）；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`=`http`/`https`，同时控制 `/v1/search` 代理搜索协议；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启代理搜索） |
 | `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
@@ -122,6 +122,12 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 （`page=1&page_size=50&dedupe=false`），在「全部来源」标签中对已加载结果去重，单独来源标签保留
 该来源自己的结果，切换标签不会再次请求后端，也没有分页。代理搜索在官方 Docker Hub 接口
 不可达时仍可提供结果。`gh-proxy.com/docker` 只提供拉取路径前缀代理，没有搜索接口，因此未作为搜索源。
+
+默认下载/探测镜像源包含 1ms、DaoCloud（Docker Hub）、南京大学 / DaoCloud（GHCR、Quay）。
+轩辕镜像（`docker.xuanyuan.me`）的下载接口目前返回 403，已从默认下载/探测镜像源中移除，
+但**默认搜索源仍保留「轩辕镜像搜索」**（搜索主机 `docker.xuanyuan.run`）。如仍希望把轩辕
+作为下载镜像源，可通过 `IMAGE_SEARCH_MIRRORS` 自定义显式加入；从 `GET /api/images/availability`
+和 `/api/images/sources` 的 `mirrors` 列表中不会再看到默认的轩辕下载源。
 
 未实现搜索接口的代理站仍可用于**镜像源可用性探测**：选中镜像和标签后，MirrorX 并发发起 manifest
 HEAD 探测，展示官方源与已配置代理站的可用性和延迟。内置代理站列表会随公共站点变化而调整；

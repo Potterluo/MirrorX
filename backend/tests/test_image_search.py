@@ -117,6 +117,9 @@ class TestMirrorConfig:
             mirrors = get_mirrors()
         assert {mirror.upstream for mirror in mirrors} == {"dockerhub", "quay", "ghcr"}
         assert len({mirror.id for mirror in mirrors}) == len(mirrors)
+        # 轩辕's pull mirror currently returns 403; keep it out of default
+        # download/probe mirrors while retaining its search provider below.
+        assert "docker-xuanyuan" not in {mirror.id for mirror in mirrors}
 
     def test_custom_mirror_json(self):
         raw = json.dumps(
@@ -154,7 +157,24 @@ class TestMirrorConfig:
         assert one_ms.api_host == "docker.1ms.run"
         assert one_ms.registry == "docker.io"
         assert by_id["proxy-docker-xuanyuan"].api_host == "docker.xuanyuan.run"
+        assert "仅搜索" in by_id["proxy-docker-xuanyuan"].description
         assert by_id["aityp"].kind == "aityp"
+
+    def test_xuanyuan_is_search_only_and_not_a_download_location(self):
+        with patch.object(settings, "IMAGE_SEARCH_MIRRORS", ""):
+            mirrors = get_mirrors()
+            providers = {spec.id: spec for spec in get_search_providers()}
+            locations = build_locations(resolve_reference("nginx"))
+        assert "docker-xuanyuan" not in {mirror.id for mirror in mirrors}
+        assert all("xuanyuan" not in location.id for location in locations)
+        assert all("xuanyuan" not in location.registry for location in locations)
+        assert "proxy-docker-xuanyuan" in providers
+        assert providers["proxy-docker-xuanyuan"].api_host == "docker.xuanyuan.run"
+
+        with patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"):
+            assert "proxy-docker-xuanyuan" not in {
+                spec.id for spec in get_search_providers()
+            }
 
     def test_custom_mirror_search_is_opt_in(self):
         raw = json.dumps(
@@ -980,8 +1000,10 @@ class TestImageSearchAPI:
         ids = [source["id"] for source in data["sources"]]
         assert ids[:3] == ["dockerhub", "quay", "ghcr"]
         assert "proxy-docker-1ms" in ids
+        assert "proxy-docker-xuanyuan" in ids
         assert "aityp" in ids
         assert any(mirror["id"] == "docker-1ms" for mirror in data["mirrors"])
+        assert all(mirror["id"] != "docker-xuanyuan" for mirror in data["mirrors"])
 
     def test_sources_reflects_disabled_feature(self, client):
         with patch.object(settings, "IMAGE_SEARCH_ENABLED", False):

@@ -45,16 +45,6 @@ DEFAULT_MIRRORS: tuple[dict, ...] = (
         "description": "Docker Hub 代理（不提供标签列表，可探测 manifest）",
     },
     {
-        "id": "docker-xuanyuan",
-        "name": "轩辕镜像",
-        "upstream": "dockerhub",
-        "registry": "docker.xuanyuan.me",
-        "description": "Docker Hub 代理",
-        "search": True,
-        "search_registry": "docker.xuanyuan.run",
-        "search_name": "轩辕镜像搜索",
-    },
-    {
         "id": "ghcr-nju",
         "name": "南京大学 GHCR 镜像",
         "upstream": "ghcr",
@@ -122,6 +112,25 @@ class SearchProviderSpec:
     # separate from the canonical registry put into result references.
     api_host: str | None = None
     api_scheme: str = "https"
+
+
+# Search-only default provider: 轩辕's pull mirror (docker.xuanyuan.me)
+# currently returns 403 for downloads/probes, so it is intentionally not part
+# of DEFAULT_MIRRORS. Its Docker Search-compatible API still works and remains
+# available as a default search source. Override IMAGE_SEARCH_MIRRORS to
+# disable/reconfigure proxy search providers as usual.
+DEFAULT_SEARCH_ONLY_PROVIDERS: tuple[SearchProviderSpec, ...] = (
+    SearchProviderSpec(
+        id="proxy-docker-xuanyuan",
+        name="轩辕镜像搜索",
+        kind="proxy",
+        registry="docker.io",
+        description="通过 docker.xuanyuan.run 的 Docker Search 兼容接口搜索 Docker Hub（仅搜索，不参与下载/探测）",
+        builtin=False,
+        api_host="docker.xuanyuan.run",
+        api_scheme="https",
+    ),
+)
 
 
 def _parse_json_list(raw: str, env_name: str) -> list[dict]:
@@ -295,7 +304,13 @@ def _aityp_provider() -> SearchProviderSpec:
 
 
 def _proxy_search_providers() -> list[SearchProviderSpec]:
-    return [
+    raw = (settings.IMAGE_SEARCH_MIRRORS or "").strip()
+    providers: list[SearchProviderSpec] = []
+    if not raw:
+        # Default configuration keeps 轩辕 as a search-only source even though
+        # its pull mirror is excluded from DEFAULT_MIRRORS.
+        providers.extend(DEFAULT_SEARCH_ONLY_PROVIDERS)
+    providers.extend(
         SearchProviderSpec(
             id=f"proxy-{mirror.id}",
             name=mirror.search_name or f"{mirror.name} 镜像搜索",
@@ -311,7 +326,8 @@ def _proxy_search_providers() -> list[SearchProviderSpec]:
         )
         for mirror in get_mirrors()
         if mirror.search and mirror.upstream == "dockerhub"
-    ]
+    )
+    return providers
 
 
 def get_search_providers() -> list[SearchProviderSpec]:
