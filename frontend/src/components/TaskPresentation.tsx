@@ -74,6 +74,90 @@ export function taskDisplayPhase(task: Pick<SyncTask, 'kind' | 'phase' | 'last_s
   return raw;
 }
 
+export interface TaskRouteInfo {
+  sourceLabel: string;
+  targetLabel: string;
+  copyValue: string;
+  copyLabel: string;
+  copyToast: string;
+}
+
+/** 任务路由的展示与复制语义；旧镜像任务保持原「源 / 目标 / 复制目标镜像地址」。 */
+export function taskRouteInfo(task: SyncTask): TaskRouteInfo {
+  const src = task.source_repo || task.source_image || '';
+  const dst = task.target_repo || task.target_image || '';
+  if (task.kind === 'model_pull') {
+    return {
+      sourceLabel: '模型',
+      targetLabel: '目录',
+      copyValue: dst || src,
+      copyLabel: '复制模型目录',
+      copyToast: '模型目录已复制',
+    };
+  }
+  if (task.kind === 'model_verify') {
+    return {
+      sourceLabel: '模型',
+      targetLabel: '校验',
+      copyValue: src,
+      copyLabel: '复制模型地址',
+      copyToast: '模型地址已复制',
+    };
+  }
+  if (task.kind === 'image_bundle_export') {
+    return {
+      sourceLabel: '镜像',
+      targetLabel: '离线包',
+      copyValue: dst || src,
+      copyLabel: '复制离线包地址',
+      copyToast: '离线包地址已复制',
+    };
+  }
+  return {
+    sourceLabel: '源',
+    targetLabel: '目标',
+    copyValue: dst,
+    copyLabel: '复制目标镜像地址',
+    copyToast: '目标镜像地址已复制',
+  };
+}
+
+export interface TaskRunAction {
+  label: string;
+  title: string;
+  toast: string;
+}
+
+/** 新制品任务检查器的运行按钮语义；旧镜像/离线导出返回 null。 */
+export function taskRunAction(task: Pick<SyncTask, 'kind' | 'last_status'>): TaskRunAction | null {
+  if (task.kind === 'model_pull') {
+    const label = task.last_status === 'failed'
+      ? '重新下载模型'
+      : task.last_status === 'success'
+        ? '再次下载模型'
+        : '下载模型';
+    return { label, title: label, toast: '模型下载已重新入队' };
+  }
+  if (task.kind === 'model_verify') {
+    return { label: '重新校验模型', title: '重新校验模型', toast: '完整性校验已重新入队' };
+  }
+  return null;
+}
+
+/** 取消确认文案：旧镜像任务保留原文，新制品任务按实际执行器说明。 */
+export function taskCancelDescription(task: Pick<SyncTask, 'kind'>): string {
+  if (task.kind === 'model_pull') {
+    return '正在运行的模型下载 worker 会被终止，排队任务会从队列移除；临时 Token 会被清理，已下载文件与执行日志保留，可在任务台账重新下载。';
+  }
+  if (task.kind === 'model_verify') {
+    return '正在运行的完整性校验 worker 会被终止，排队任务会从队列移除；临时 Token 会被清理，已保留的执行日志不会删除。';
+  }
+  if (task.kind === 'image_bundle_export') {
+    return '正在运行的离线镜像导出 skopeo 子进程会被终止，排队任务会从队列移除；临时目录与执行日志保留，可在核实后重试或删除任务。';
+  }
+  return '正在运行的同步及其 skopeo 子进程会被终止；排队任务会从队列移除。';
+}
+
 export function TaskKindBadge({
   task,
   variant = 'text',

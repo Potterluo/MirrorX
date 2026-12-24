@@ -45,10 +45,16 @@ import { copyText } from '@/lib/clipboard';
 import { resolveSyncProgress } from '@/lib/syncProgress';
 import { cn } from '@/lib/utils';
 import { StatusBadge } from '@/components/StatusBadge';
-import { TaskKindBadge, taskProgressInfo, taskRunningLabel } from '@/components/TaskPresentation';
+import {
+  TaskKindBadge,
+  isArtifactTask,
+  taskProgressInfo,
+  taskRouteInfo,
+  taskRunningLabel,
+} from '@/components/TaskPresentation';
 import type { SyncTask } from '@/types';
 
-export type LedgerTab = 'all' | 'running' | 'failed' | 'repo' | 'scheduled';
+export type LedgerTab = 'all' | 'running' | 'failed' | 'repo' | 'scheduled' | 'model';
 
 const TABS: { key: LedgerTab; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -56,6 +62,7 @@ const TABS: { key: LedgerTab; label: string }[] = [
   { key: 'failed', label: '失败' },
   { key: 'repo', label: '仓库' },
   { key: 'scheduled', label: '定时' },
+  { key: 'model', label: '模型' },
 ];
 
 const PAGE_SIZES = [20, 50, 100, 200, 500, 1000];
@@ -80,10 +87,13 @@ function statusDotClass(task: SyncTask): string {
 }
 
 function ImageRoute({ task, src, dst }: { task: SyncTask; src: string; dst: string }) {
+  const routeInfo = taskRouteInfo(task);
+  const artifactTask = isArtifactTask(task);
+
   async function handleCopy() {
     try {
-      await copyText(dst || '');
-      toast.success('目标镜像地址已复制');
+      await copyText(artifactTask ? routeInfo.copyValue : dst || '');
+      toast.success(artifactTask ? routeInfo.copyToast : '目标镜像地址已复制');
     } catch {
       toast.error('复制失败，请检查浏览器剪贴板权限');
     }
@@ -94,8 +104,12 @@ function ImageRoute({ task, src, dst }: { task: SyncTask; src: string; dst: stri
       type="button"
       variant="ghost"
       size="icon-xs"
-      aria-label={`复制任务 ${task.id} 的目标镜像地址`}
-      title="复制目标镜像地址"
+      aria-label={
+        artifactTask
+          ? `复制任务 ${task.id} 的${routeInfo.copyLabel.replace(/^复制/, '')}`
+          : `复制任务 ${task.id} 的目标镜像地址`
+      }
+      title={routeInfo.copyLabel}
       onClick={(event) => {
         event.stopPropagation();
         void handleCopy();
@@ -111,11 +125,11 @@ function ImageRoute({ task, src, dst }: { task: SyncTask; src: string; dst: stri
       <div className="flex items-start gap-1 md:hidden">
         <div className="min-w-0 flex-1 space-y-1.5 text-xs leading-5">
           <div className="flex gap-2">
-            <span className="shrink-0 text-muted-foreground">源</span>
+            <span className="shrink-0 text-muted-foreground">{artifactTask ? routeInfo.sourceLabel : '源'}</span>
             <span className="min-w-0 break-all font-medium">{src || '—'}</span>
           </div>
           <div className="flex gap-2">
-            <span className="shrink-0 text-muted-foreground">目标</span>
+            <span className="shrink-0 text-muted-foreground">{artifactTask ? routeInfo.targetLabel : '目标'}</span>
             <span className="min-w-0 break-all text-muted-foreground">{dst || '—'}</span>
           </div>
         </div>
@@ -191,7 +205,7 @@ export function TaskLedger({
   parentId: string;
   activeTab: LedgerTab;
   onTabChange: (tab: LedgerTab) => void;
-  tabCounts: { all: number; running: number; failed: number };
+  tabCounts: { all: number; running: number; failed: number; model?: number };
   selectedTaskId: number | null;
   onSelectTask: (id: number) => void;
   selectedIds: Set<number>;
@@ -209,6 +223,7 @@ export function TaskLedger({
   /** Toggle selection of every row on the current page. */
   onToggleSelectAll: () => void;
   onCreateEmpty: () => void;
+  /** 新制品任务的台账快捷重跑；不传时不渲染行内快捷按钮。 */
   entrance?: boolean;
   page: number;
   pageSize: number;
@@ -222,6 +237,23 @@ export function TaskLedger({
   const endItem = Math.min(page * pageSize, total);
   const allSelected = tasks.length > 0 && tasks.every((task) => selectedIds.has(task.id));
   const someSelected = !allSelected && tasks.some((task) => selectedIds.has(task.id));
+  const isModelTab = activeTab === 'model';
+  const emptyTitle = error
+    ? '任务列表加载失败'
+    : filtersActive
+      ? isModelTab ? '没有匹配的模型任务' : '没有匹配的任务'
+      : totalResults === 0
+        ? isModelTab ? '还没有模型下载或校验任务' : '暂无同步任务'
+        : '当前页无数据';
+  const emptyDescription = error
+    ? '请检查后端连接后重试。'
+    : filtersActive
+      ? '调整搜索或筛选条件后重试。'
+      : totalResults === 0
+        ? isModelTab
+          ? '在模型库下载模型，或对已绑定上游的模型发起完整性校验，任务会显示在这里。'
+          : '创建单次、定时或仓库同步任务，镜像将通过队列安全传输。'
+        : '返回上一页或调整每页数量。';
 
   return (
     <section className="relative flex h-full min-h-0 flex-col bg-card" aria-label="任务列表" aria-busy={loading}>
@@ -266,7 +298,7 @@ export function TaskLedger({
           <div className="flex min-h-11 items-center border-b">
             <TabsList variant="line" className="h-11 min-w-0 flex-1 justify-start gap-0 overflow-x-auto rounded-none px-2 py-0">
               {TABS.map((tab) => {
-                const count = tab.key === 'all' ? tabCounts.all : tab.key === 'running' ? tabCounts.running : tab.key === 'failed' ? tabCounts.failed : undefined;
+                const count = tab.key === 'all' ? tabCounts.all : tab.key === 'running' ? tabCounts.running : tab.key === 'failed' ? tabCounts.failed : tab.key === 'model' ? tabCounts.model : undefined;
                 return (
                   <TabsTrigger
                     key={tab.key}
@@ -312,16 +344,12 @@ export function TaskLedger({
               <PlusIcon className="size-5" />
             </div>
             <div>
-              <p className="text-sm font-semibold">
-                {error ? '任务列表加载失败' : filtersActive ? '没有匹配的任务' : totalResults === 0 ? '暂无同步任务' : '当前页无数据'}
-              </p>
-              <p className="mt-1.5 max-w-md text-xs leading-5 text-muted-foreground">
-                {error ? '请检查后端连接后重试。' : filtersActive ? '调整搜索或筛选条件后重试。' : totalResults === 0 ? '创建单次、定时或仓库同步任务，镜像将通过队列安全传输。' : '返回上一页或调整每页数量。'}
-              </p>
+              <p className="text-sm font-semibold">{emptyTitle}</p>
+              <p className="mt-1.5 max-w-md text-xs leading-5 text-muted-foreground">{emptyDescription}</p>
             </div>
             {error ? (
               <Button size="sm" variant="outline" onClick={onRetry}>重新加载</Button>
-            ) : !filtersActive && totalResults === 0 ? (
+            ) : !filtersActive && totalResults === 0 && !isModelTab ? (
               <Button size="sm" className="mt-1" onClick={onCreateEmpty}>
                 <PlusIcon data-icon="inline-start" />
                 新建第一个同步任务
@@ -342,7 +370,7 @@ export function TaskLedger({
                 <span role="columnheader" />
                 <span role="columnheader">编号</span>
                 <span role="columnheader">类型</span>
-                <span role="columnheader">镜像路由</span>
+                <span role="columnheader">{isModelTab ? '模型路由' : '镜像路由'}</span>
                 <span role="columnheader">最近运行</span>
                 <span role="columnheader">状态 / 进度</span>
               </div>

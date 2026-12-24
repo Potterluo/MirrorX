@@ -11,6 +11,7 @@ import { TaskInspector } from '@/components/TaskInspector';
 import { TaskLedger, type LedgerTab } from '@/components/TaskLedger';
 import { ModelsPage } from '@/components/ModelsPage';
 import { ImagesPage } from '@/components/ImagesPage';
+import { ModelSourceSelect } from '@/components/ModelSourceSelect';
 import {
   useBatchCancel,
   useBatchDelete,
@@ -25,19 +26,20 @@ import {
 } from '@/hooks/useTasks';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useImageSources } from '@/hooks/useImageSearch';
-import type { BatchActionResponse, SyncTask, TaskFilters } from '@/types';
+import type { BatchActionResponse, Provider, SyncTask, TaskFilters } from '@/types';
 
 type AppPage = 'tasks' | 'images' | 'models';
-type ModelTab = 'library' | 'discover';
-type ImageTab = 'local' | 'registry';
+type ModelTab = 'library' | 'search' | 'hot';
+type ImageTab = 'search' | 'local' | 'registry';
+type ModelSourceValue = 'all' | Provider;
 
 function readRoute(): { page: AppPage; modelTab: ModelTab; imageTab: ImageTab } {
   const parts = window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const page = (['tasks', 'images', 'models'].includes(parts[0]) ? parts[0] : 'tasks') as AppPage;
   return {
     page,
-    modelTab: page === 'models' && parts[1] === 'discover' ? 'discover' : 'library',
-    imageTab: page === 'images' && parts[1] === 'registry' ? 'registry' : 'local',
+    modelTab: page === 'models' ? (parts[1] === 'search' || parts[1] === 'discover' ? 'search' : parts[1] === 'hot' ? 'hot' : 'library') : 'library',
+    imageTab: page === 'images' ? (parts[1] === 'registry' ? 'registry' : parts[1] === 'local' ? 'local' : 'search') : 'search',
   };
 }
 
@@ -58,7 +60,7 @@ export default function App() {
   const [modelSearch, setModelSearch] = useState('');
   const [imageSearch, setImageSearch] = useState('');
   const [downloadTick, setDownloadTick] = useState(0);
-  const [exportTick, setExportTick] = useState(0);
+  const [modelDiscoverProvider, setModelDiscoverProvider] = useState<ModelSourceValue>('all');
   const [filters, setFilters] = useState<TaskFilters>({
     search: '',
     result: '',
@@ -70,7 +72,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [createMode, setCreateMode] = useState<'single' | 'batch' | 'search'>('single');
+  const [createMode, setCreateMode] = useState<'single' | 'batch'>('single');
   const [editTask, setEditTask] = useState<SyncTask | null>(null);
   const [pending, setPending] = useState<{
     batch?: boolean;
@@ -106,8 +108,9 @@ export default function App() {
       last_status: filters.result || undefined,
       task_type: filters.taskType || undefined,
       parent_id: parentId,
+      kind: filters.kind || undefined,
     }),
-    [page, pageSize, debouncedSearch, filters.result, filters.taskType, parentId],
+    [page, pageSize, debouncedSearch, filters.result, filters.taskType, parentId, filters.kind],
   );
 
   const statsQuery = useStats();
@@ -205,11 +208,14 @@ export default function App() {
       ...filters,
       result: tab === 'running' ? 'running' : tab === 'failed' ? 'failed' : '',
       taskType: tab === 'repo' ? 'repo' : tab === 'scheduled' ? 'scheduled' : '',
+      kind: tab === 'model' ? 'model_pull,model_verify' : '',
     });
   }
 
   const activeTab: LedgerTab =
-    filters.result === 'running'
+    filters.kind === 'model_pull,model_verify'
+      ? 'model'
+      : filters.result === 'running'
       ? 'running'
       : filters.result === 'failed'
         ? 'failed'
@@ -492,8 +498,8 @@ export default function App() {
     const hash = nextPage === 'tasks' ? '#/tasks' : `#/${nextPage}${nextTab ? `/${nextTab}` : ''}`;
     if (window.location.hash === hash) {
       setAppPage(nextPage);
-      if (nextPage === 'models') setModelTab(nextTab === 'discover' ? 'discover' : 'library');
-      if (nextPage === 'images') setImageTab(nextTab === 'registry' ? 'registry' : 'local');
+      if (nextPage === 'models') setModelTab(nextTab === 'search' ? 'search' : nextTab === 'hot' ? 'hot' : 'library');
+      if (nextPage === 'images') setImageTab(nextTab === 'registry' ? 'registry' : nextTab === 'local' ? 'local' : 'search');
     } else {
       window.location.hash = hash;
     }
@@ -507,18 +513,21 @@ export default function App() {
   };
   const contextPlaceholder =
     appPage === 'tasks'
-      ? undefined
+      ? '搜索任务：镜像、模型或仓库…'
       : appPage === 'models'
-        ? modelTab === 'discover'
-          ? '搜索 Hugging Face / ModelScope 模型...'
-          : '搜索模型、家族或仓库...'
-        : imageTab === 'registry'
-          ? '搜索 Registry、仓库或标签...'
-          : '搜索镜像包、镜像引用或 digest...';
+        ? modelTab === 'search'
+          ? '搜索在线模型：名称、组织或任务…'
+          : modelTab === 'hot'
+            ? '筛选热榜模型…'
+            : '搜索本地模型、家族或仓库…'
+        : imageTab === 'search'
+          ? '搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…'
+          : imageTab === 'registry'
+            ? '过滤已知 Registry 引用…'
+            : '过滤本地镜像包、镜像引用或 digest…';
   const primaryLabel = appPage === 'tasks' ? '新任务' : appPage === 'models' ? '下载模型' : '导出离线包';
   const handlePagePrimary = () => {
     if (appPage === 'models') setDownloadTick((value) => value + 1);
-    else if (appPage === 'images') setExportTick((value) => value + 1);
   };
 
   const version = healthQuery.data?.version;
@@ -535,16 +544,17 @@ export default function App() {
           setCreateMode('single');
           setCreateOpen(true);
         }}
-        onSearchImages={() => {
-          setCreateMode('search');
-          setCreateOpen(true);
-        }}
         createDisabled={loading}
-        imageSearchDisabled={!imageSearchEnabled}
         page={appPage}
         onNavigate={(next) => navigate(next)}
         placeholder={contextPlaceholder}
-        {...(appPage === 'tasks' ? {} : { primaryLabel, onPrimary: handlePagePrimary, primaryDisabled: false })}
+        hidePrimary={appPage === 'images'}
+        searchAddon={
+          appPage === 'models' && modelTab === 'search' ? (
+            <ModelSourceSelect value={modelDiscoverProvider} onChange={setModelDiscoverProvider} />
+          ) : undefined
+        }
+        {...(appPage === 'models' ? { primaryLabel, onPrimary: handlePagePrimary, primaryDisabled: false } : {})}
       />
 
       {appPage === 'tasks' ? (
@@ -566,7 +576,7 @@ export default function App() {
           pageLoading={pageLoading}
           error={error}
           totalResults={total}
-          filtersActive={!!(filters.search || filters.result || filters.taskType || filters.parentId)}
+          filtersActive={!!(filters.search || filters.result || filters.taskType || filters.parentId || filters.kind)}
           isChildrenView={isChildrenView}
           parentId={filters.parentId}
           activeTab={activeTab}
@@ -575,6 +585,7 @@ export default function App() {
             all: statsQuery.data?.total ?? 0,
             running: statsQuery.data?.running ?? 0,
             failed: statsQuery.data?.failed ?? 0,
+            model: statsQuery.data?.model_tasks ?? 0,
           }}
           selectedTaskId={selectedTaskId}
           onSelectTask={handleRowClick}
@@ -615,10 +626,13 @@ export default function App() {
         <div className="min-h-0 flex-1 overflow-y-auto artifact-root">
           <ModelsPage
             search={modelSearch}
+            onSearchChange={setModelSearch}
             tab={modelTab}
+            discoverProvider={modelDiscoverProvider}
+            onDiscoverProviderChange={setModelDiscoverProvider}
             onTabChange={(next) => {
               setModelTab(next);
-              navigate('models', next === 'discover' ? 'discover' : '');
+              navigate('models', next === 'search' ? 'search' : next === 'hot' ? 'hot' : '');
             }}
             openDownloadTick={downloadTick}
           />
@@ -630,9 +644,9 @@ export default function App() {
             tab={imageTab}
             onTabChange={(next) => {
               setImageTab(next);
-              navigate('images', next === 'registry' ? 'registry' : '');
+              navigate('images', next === 'registry' ? 'registry' : next === 'local' ? 'local' : '');
             }}
-            openExportTick={exportTick}
+            openExportTick={0}
           />
         </div>
       )}

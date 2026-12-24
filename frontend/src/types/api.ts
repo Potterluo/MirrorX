@@ -52,6 +52,7 @@ export interface StatsResponse {
   failed: number;
   running: number;
   children_total: number;
+  model_tasks?: number;
   concurrency: ConcurrencyInfo;
   network?: NetworkRate | null;
 }
@@ -85,6 +86,7 @@ export interface SyncTask {
   speed_bps?: number | null;
   eta_seconds?: number | null;
   result?: Record<string, unknown> | null;
+  spec?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
@@ -146,6 +148,7 @@ export interface TaskFilters {
   result: string;
   taskType: string;
   parentId: string;
+  kind?: string;
 }
 
 export interface BatchCreateFailure {
@@ -535,6 +538,8 @@ export interface RegistryInfo {
   label: string;
   online: boolean;
   count: number;
+  configured?: boolean;
+  source?: 'configured' | 'known' | 'configured+known';
 }
 
 export interface RegistryImage {

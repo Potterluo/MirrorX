@@ -1,11 +1,15 @@
-/** Create / edit task dialog (single image, repo sync, batch import). */
+/** Create / edit task dialog (single image sync, batch import, model download). */
 
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CheckIcon } from 'lucide-react';
 
 import { apiClient } from '@/api/client';
-import { ImageSearchPanel } from '@/components/ImageSearchPanel';
+import {
+  ModelDownloadForm,
+  notifyModelDownloadCreated,
+  type ModelDownloadInitial,
+} from '@/components/ModelDownloadForm';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -73,6 +77,29 @@ const TYPE_OPTIONS: { value: TaskType; title: string; desc: string }[] = [
   { value: 'repo', title: '仓库同步', desc: '整个仓库的标签或命名空间' },
 ];
 
+/** Tabs of the new-task dialog: single image sync, batch import, model download. */
+export type TaskFormMode = 'single' | 'batch' | 'model';
+/** `search` is a legacy value from the removed "搜索镜像" tab; it is treated as `single`. */
+export type TaskFormInitialMode = TaskFormMode | 'search';
+
+export interface TaskFormDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  task: SyncTask | null;
+  onSaved: () => void;
+  initialMode?: TaskFormInitialMode;
+  /** @deprecated “搜索镜像”页签已移除；保留仅为兼容仍传入该 prop 的调用方。 */
+  imageSearchEnabled?: boolean;
+  /** 打开“模型下载”页签时的可选预填值（缺省为空白表单）。 */
+  initialModelDownload?: ModelDownloadInitial;
+}
+
+function normalizeMode(initialMode: TaskFormInitialMode | undefined, isEdit: boolean): TaskFormMode {
+  if (isEdit) return 'single';
+  if (initialMode === 'batch' || initialMode === 'model') return initialMode;
+  return 'single';
+}
+
 /** 从源镜像提取镜像名+tag（只保留最后一部分），如 docker.io/library/nginx:latest → nginx:latest */
 function extractImageName(sourceImage: string): string {
   const trimmed = sourceImage.trim();
@@ -101,17 +128,13 @@ export function TaskFormDialog({
   task,
   onSaved,
   initialMode = 'single',
-  imageSearchEnabled = true,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  task: SyncTask | null;
-  onSaved: () => void;
-  initialMode?: 'single' | 'batch' | 'search';
-  imageSearchEnabled?: boolean;
-}) {
+  initialModelDownload,
+}: TaskFormDialogProps) {
   const isEdit = !!task;
-  const [mode, setMode] = useState<'single' | 'batch' | 'search'>('single');
+  const [mode, setMode] = useState<TaskFormMode>('single');
+  // Increments whenever the dialog opens; used to remount the model-download
+  // form so it never carries a previous token or draft into a new session.
+  const [openSession, setOpenSession] = useState(0);
   const [selectedType, setSelectedType] = useState<TaskType>('once');
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [batchText, setBatchText] = useState('');
@@ -125,6 +148,11 @@ export function TaskFormDialog({
   );
   const formRef = useRef<HTMLFormElement | null>(null);
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
+  const sessionRef = useRef<{
+    open: boolean;
+    taskId: number | null;
+    initialMode: TaskFormInitialMode;
+  }>({ open: false, taskId: null, initialMode: 'single' });
 
   const createMutation = useCreateTask();
   const updateMutation = useUpdateTask();
@@ -135,10 +163,31 @@ export function TaskFormDialog({
 
   const isRepo = selectedType === 'repo';
 
-  // 每次打开时重置状态（新建 / 编辑复用同一对话框）
+  // 每次打开（或打开期间切换编辑对象 / 初始页签）时重置状态（新建 / 编辑复用同一对话框）。
+  // /api/health 晚到只更新 defaultRegistry，不算新会话：否则用户在“模型下载”
+  // 页签里的草稿和 Token 会被刚返回的 health 数据清空。
   useEffect(() => {
-    if (!open) return;
-    setMode(!task && initialMode ? initialMode : 'single');
+    if (!open) {
+      if (sessionRef.current.open) {
+        sessionRef.current = { ...sessionRef.current, open: false };
+      }
+      return;
+    }
+    const taskId = task?.id ?? null;
+    const sessionChanged =
+      !sessionRef.current.open ||
+      sessionRef.current.taskId !== taskId ||
+      sessionRef.current.initialMode !== initialMode;
+    if (!sessionChanged) {
+      // 仅当批量目标仓库仍是兜底默认值时才采纳运行时默认值，不覆盖用户输入。
+      setBatchTargetRegistry((prev) =>
+        prev === DEFAULT_TARGET_REGISTRY_FALLBACK ? defaultRegistry : prev,
+      );
+      return;
+    }
+    sessionRef.current = { open: true, taskId, initialMode };
+    setOpenSession((session) => session + 1);
+    setMode(normalizeMode(initialMode, !!task));
     setErrors({});
     setSaving(false);
     setCronPreview(null);
@@ -236,7 +285,8 @@ export function TaskFormDialog({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (mode === 'search') return;
+    // The model-download tab renders its own form (ModelDownloadForm), never this one.
+    if (mode === 'model') return;
     if (!validate()) return;
     setSaving(true);
     try {
@@ -301,6 +351,20 @@ export function TaskFormDialog({
     }
   }
 
+  function handleModeChange(value: string) {
+    const next = value as TaskFormMode;
+    if (next === mode) return;
+    setMode(next);
+    // Field errors belong to the previous tab's form; drop them when switching.
+    setErrors({});
+  }
+
+  function handleModelDownloadCreated(created: SyncTask, dirName: string) {
+    notifyModelDownloadCreated(created, dirName);
+    onOpenChange(false);
+    onSaved();
+  }
+
   const submitLabel = isEdit
     ? '更新'
     : mode === 'batch'
@@ -311,21 +375,45 @@ export function TaskFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className={cn(
-          'max-h-[90dvh] overflow-y-auto',
-          mode === 'search' && !isEdit ? 'sm:max-w-5xl' : 'sm:max-w-2xl',
-        )}
-      >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{isEdit ? '编辑任务' : '新建同步任务'}</DialogTitle>
           <DialogDescription>
-            {mode === 'search' && !isEdit
-              ? '搜索 Docker Hub、Quay、GHCR 与已配置 Registry，检测代理镜像源后直接把镜像带入任务表单。'
+            {mode === 'model' && !isEdit
+              ? '从 Hugging Face 或 ModelScope 下载模型到模型库；创建后进入摆渡任务队列。'
               : '配置镜像路由、调度策略与 TLS 校验；活动的一次性任务创建后会自动入队。'}
           </DialogDescription>
         </DialogHeader>
 
+        {/* 模式切换（仅新建模式）：固定为 单个任务 / 批量导入 / 模型下载 */}
+        {!isEdit && (
+          <Tabs value={mode} onValueChange={handleModeChange}>
+            <TabsList className="w-full">
+              <TabsTrigger value="single" className="flex-1">
+                单个任务
+              </TabsTrigger>
+              <TabsTrigger value="batch" className="flex-1">
+                批量导入
+              </TabsTrigger>
+              <TabsTrigger value="model" className="flex-1">
+                模型下载
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+
+        {mode === 'model' && !isEdit ? (
+          <ModelDownloadForm
+            key={`model-${openSession}`}
+            resetKey={openSession}
+            initial={initialModelDownload}
+            embedded
+            autoFocus
+            submitLabel="创建模型下载任务"
+            onCancel={() => onOpenChange(false)}
+            onCreated={handleModelDownloadCreated}
+          />
+        ) : (
         <form ref={formRef} onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
           {Object.keys(errors).length > 0 && (
             <div
@@ -336,28 +424,6 @@ export function TaskFormDialog({
             >
               {errors._form ?? '请检查下方标记的字段后重试。'}
             </div>
-          )}
-
-          {/* 模式切换（仅新建模式） */}
-          {!isEdit && (
-            <Tabs
-              value={mode}
-              onValueChange={(v) => setMode(v as 'single' | 'batch' | 'search')}
-            >
-              <TabsList className="w-full">
-                <TabsTrigger value="single" className="flex-1">
-                  单个任务
-                </TabsTrigger>
-                <TabsTrigger value="batch" className="flex-1">
-                  批量导入
-                </TabsTrigger>
-                {imageSearchEnabled ? (
-                  <TabsTrigger value="search" className="flex-1">
-                    搜索镜像
-                  </TabsTrigger>
-                ) : null}
-              </TabsList>
-            </Tabs>
           )}
 
           {mode === 'single' && (
@@ -697,38 +763,20 @@ export function TaskFormDialog({
             </>
           )}
 
-          {mode === 'search' && !isEdit && (
-            <ImageSearchPanel
-              onPick={(image) => {
-                setForm((prev) => ({ ...prev, source_image: image }));
-                setUserEditedTarget(false);
-                setErrors({});
-                setSelectedType('once');
-                setMode('single');
-                requestAnimationFrame(() => {
-                  formRef.current
-                    ?.querySelector<HTMLInputElement>('#task-source-image')
-                    ?.focus();
-                });
-              }}
-            />
-          )}
-
-          {!(mode === 'search' && !isEdit) && (
-            <DialogFooter className="sticky bottom-0 z-10 mt-2 bg-popover">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => onOpenChange(false)}
-              >
-                取消
-              </Button>
-              <Button type="submit" disabled={saving}>
-                {saving ? '保存中...' : submitLabel}
-              </Button>
-            </DialogFooter>
-          )}
+          <DialogFooter className="sticky bottom-0 z-10 mt-2 bg-popover">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => onOpenChange(false)}
+            >
+              取消
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? '保存中...' : submitLabel}
+            </Button>
+          </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

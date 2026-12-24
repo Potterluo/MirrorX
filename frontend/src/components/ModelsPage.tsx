@@ -21,19 +21,28 @@ import {
 } from 'lucide-react';
 
 import { apiClient } from '@/api/client';
+import { ModelDownloadDialog, type ModelDownloadInitial } from '@/components/ModelDownloadDialog';
+import type { ModelSearchProvider } from '@/components/ModelSourceSelect';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type {
   DiscoveryLeaderboardResponse,
   DiscoveryModel,
   DiscoverySearchResponse,
   ModelBindPayload,
   ModelDetail,
-  ModelDownloadPayload,
   ModelIntegrityStatus,
   ModelItem,
   ModelLastCheck,
   ModelListResponse,
   Provider,
-  SyncTask,
 } from '@/types';
 import {
   MODEL_STATUS_META,
@@ -48,21 +57,30 @@ import {
   providerLabel,
   shortHash,
 } from '@/lib/artifacts';
+import { orgIcon, orgInitial } from '@/lib/orgIcons';
 
-type ModelsTab = 'library' | 'discover';
+/** 模型页的三个子页签：本地模型库 / 在线搜索 / 双平台热榜。 */
+export type ModelsTab = 'library' | 'search' | 'hot';
 
-interface ModelsPageProps {
+export interface ModelsPageProps {
+  /** 顶部搜索框的受控文本。library 用它过滤本地模型，search 用它在线检索，hot 用它本地过滤已加载热榜。 */
   search: string;
-  tab: ModelsTab;
+  /** 当前子页签；不传时默认 'library'。 */
+  tab?: ModelsTab;
   onTabChange: (tab: ModelsTab) => void;
   openDownloadTick: number;
-}
-
-interface DownloadInitial {
-  provider?: Provider;
-  repo_id?: string;
-  revision?: string;
-  dir_name?: string;
+  /**
+   * 可选：点击在线搜索页签的快捷词时回写顶部搜索框（App 侧更新 search 状态）。
+   * 不传时快捷词仍会在 ModelsPage 内生效，但顶部输入框不会同步显示该词。
+   */
+  onSearchChange?: (value: string) => void;
+  /**
+   * 在线搜索的来源筛选（'all' | 'huggingface' | 'modelscope'）。
+   * 传入时完全受控：值来自 App / CommandBar 顶层的 ModelSourceSelect；
+   * 不传时使用内部默认值 'all'。library / hot 页签忽略该值。
+   */
+  discoverProvider?: ModelSearchProvider;
+  onDiscoverProviderChange?: (value: ModelSearchProvider) => void;
 }
 
 function messageOf(error: unknown, fallback: string): string {
@@ -71,12 +89,67 @@ function messageOf(error: unknown, fallback: string): string {
 
 const PROVIDER_ORDER: Provider[] = ['huggingface', 'modelscope'];
 const DEFAULT_REVISION = (provider: Provider) => (provider === 'huggingface' ? 'main' : 'master');
+/** Radix Select 不接受空字符串作为 value，用哨兵值表示「全部」。 */
+const ALL_FILTER_VALUE = '__all__';
+/** 在线搜索页签空关键词时的快捷词。 */
+const QUICK_SEARCH_TERMS = ['Qwen', 'DeepSeek', 'Llama', 'Mistral', 'Gemma', 'GLM'] as const;
 
-function ModelMark({ name, family, size = 'md' }: { name: string; family?: string | null; size?: 'sm' | 'md' | 'lg' | 'xl' }) {
-  const icon = familyIcon(family || guessFamily(name));
+/**
+ * 热榜页签的本地过滤：只在已加载的热榜条目上按名称 / 仓库 / 组织（author）/
+ * 任务类型 / 标签等匹配，不触发任何在线搜索请求。多个关键词按 AND 匹配。
+ */
+function filterHotModels(items: DiscoveryModel[], query: string): DiscoveryModel[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return items;
+  return items.filter((item) => {
+    const haystack = [
+      item.id,
+      item.name,
+      item.author,
+      item.task_label,
+      item.task,
+      item.provider_label,
+      ...(item.tags || []),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
+function directoryNameOf(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : null;
+}
+
+/**
+ * 模型图标：组织图标（来自 public/orgs，自带浅色圆角底块）→ 家族图标 → 模型首字母。
+ * orgCandidates 按优先级传入，例如在线发现用 [author, id, name]，本地库用
+ * [manifest.repo_id, name, 目录名]。每项都只做精确 author / repo 匹配。
+ */
+function ModelMark({
+  name,
+  family,
+  orgCandidates = [],
+  size = 'md',
+}: {
+  name: string;
+  family?: string | null;
+  orgCandidates?: Array<string | null | undefined>;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+}) {
+  let org: string | null = null;
+  for (const candidate of orgCandidates) {
+    org = orgIcon(candidate);
+    if (org) break;
+  }
+  const icon = org ? null : familyIcon(family || guessFamily(name));
+  const initial = orgInitial(name) ?? (name || '?').charAt(0).toUpperCase();
   return (
-    <span className={`model-mark ${size}`}>
-      {icon ? <img src={icon} alt="" /> : (name || '?').charAt(0).toUpperCase()}
+    <span className={`model-mark ${size}${org ? ' has-org' : ''}`} aria-hidden="true">
+      {org ? <img src={org} alt="" /> : icon ? <img src={icon} alt="" /> : initial}
     </span>
   );
 }
@@ -86,129 +159,6 @@ function ProviderMark({ provider }: { provider: string }) {
     <span className="provider-mark-light">
       <img src={providerIcon(provider)} alt="" />
     </span>
-  );
-}
-
-function DownloadDialog({
-  initial,
-  onClose,
-  onCreated,
-}: {
-  initial: DownloadInitial;
-  onClose: () => void;
-  onCreated: (task: SyncTask, dirName: string) => void;
-}) {
-  const initialProvider = initial.provider || 'huggingface';
-  const [provider, setProvider] = useState<Provider>(initialProvider);
-  const [repo, setRepo] = useState(initial.repo_id || '');
-  const [revision, setRevision] = useState(initial.revision || DEFAULT_REVISION(initialProvider));
-  const [dirName, setDirName] = useState(initial.dir_name || '');
-  const [allow, setAllow] = useState('');
-  const [ignore, setIgnore] = useState('');
-  const [token, setToken] = useState('');
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const autoDir = useRef(true);
-
-  const switchProvider = (next: Provider) => {
-    const oldDefault = DEFAULT_REVISION(provider);
-    setProvider(next);
-    if (!revision || revision === oldDefault) setRevision(DEFAULT_REVISION(next));
-  };
-
-  const submit = async () => {
-    const repoId = repo.trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repoId)) {
-      setError('仓库 ID 格式应为 owner/repository，例如 Qwen/Qwen3-8B。');
-      return;
-    }
-    const dir = dirName.trim() || repoId.split('/').pop() || '';
-    const payload: ModelDownloadPayload = {
-      provider,
-      repo_id: repoId,
-      revision: revision.trim() || null,
-      dir_name: dir,
-      allow_patterns: allow.split(/[,\n]/).map((item) => item.trim()).filter(Boolean),
-      ignore_patterns: ignore.split(/[,\n]/).map((item) => item.trim()).filter(Boolean),
-      token: token.trim() || null,
-    };
-    setSubmitting(true);
-    setError('');
-    try {
-      const task = await apiClient.downloadModel(payload);
-      onCreated(task, dir);
-    } catch (err) {
-      setError(messageOf(err, '创建模型下载任务失败。'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="modal wide" role="dialog" aria-modal="true" aria-labelledby="model-download-title">
-        <div className="modal-head">
-          <div>
-            <h2 id="model-download-title">下载模型到模型库</h2>
-            <p>下载进入统一任务队列；完成后自动登记模型库并写入隐藏上游清单。</p>
-          </div>
-          <button type="button" className="icon-btn" aria-label="关闭下载对话框" onClick={onClose}><XIcon size={17} /></button>
-        </div>
-        <div className="modal-body">
-          <div className="field">
-            <label>模型来源</label>
-            <div className="segmented provider-picker" style={{ display: 'flex', width: '100%' }}>
-              {PROVIDER_ORDER.map((item) => (
-                <button key={item} type="button" className={provider === item ? 'is-active' : ''} onClick={() => switchProvider(item)}>
-                  <img src={providerIcon(item)} alt="" />{providerLabel(item)}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="form-grid" style={{ marginTop: 11 }}>
-            <div className="field" style={{ gridColumn: '1 / -1' }}>
-              <label htmlFor="dl-repo">上游仓库 ID</label>
-              <input id="dl-repo" type="text" value={repo} placeholder="owner/repository" autoComplete="off" spellCheck={false} autoFocus
-                onChange={(event) => {
-                  const nextRepo = event.target.value;
-                  setRepo(nextRepo);
-                  const nextBase = nextRepo.split('/').pop() || '';
-                  if (autoDir.current || !dirName || dirName === repo.split('/').pop()) setDirName(nextBase);
-                }} />
-            </div>
-            <div className="field">
-              <label htmlFor="dl-revision">版本 / 分支</label>
-              <input id="dl-revision" type="text" value={revision} placeholder={DEFAULT_REVISION(provider)} autoComplete="off" spellCheck={false} onChange={(event) => setRevision(event.target.value)} />
-            </div>
-            <div className="field">
-              <label htmlFor="dl-dir">写入目录名</label>
-              <input id="dl-dir" type="text" value={dirName} placeholder="默认取仓库名" autoComplete="off" spellCheck={false}
-                onChange={(event) => { autoDir.current = false; setDirName(event.target.value); }} />
-            </div>
-            <div className="field">
-              <label htmlFor="dl-allow">包含文件规则（可选）</label>
-              <input id="dl-allow" type="text" value={allow} placeholder="例如 *.safetensors, *.json" autoComplete="off" spellCheck={false} onChange={(event) => setAllow(event.target.value)} />
-            </div>
-            <div className="field">
-              <label htmlFor="dl-ignore">排除文件规则（可选）</label>
-              <input id="dl-ignore" type="text" value={ignore} placeholder="例如 *.h5, *.msgpack" autoComplete="off" spellCheck={false} onChange={(event) => setIgnore(event.target.value)} />
-            </div>
-            <div className="field" style={{ gridColumn: '1 / -1' }}>
-              <label htmlFor="dl-token">访问令牌（可选）</label>
-              <input id="dl-token" type="password" value={token} placeholder="仅用于受限 / 需授权仓库，不保存" autoComplete="new-password" spellCheck={false} onChange={(event) => setToken(event.target.value)} />
-            </div>
-          </div>
-          {error ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{error}</span></div> : null}
-          <p className="form-note">目标根目录固定为模型库根目录，仅允许写入直接一级的新目录；不会覆盖已有非受管目录。Token 只用于本次任务，不写入任务参数、数据库、日志或清单。</p>
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>取消</button>
-          <button type="button" className="btn btn-primary" disabled={submitting} onClick={() => void submit()}>
-            {submitting ? <LoaderCircleIcon size={14} className="spin" /> : <DownloadIcon size={14} />}开始下载
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -225,7 +175,17 @@ function issueLabel(type: string): string {
   return '无法读取';
 }
 
-export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: ModelsPageProps) {
+export function ModelsPage({
+  search,
+  tab = 'library',
+  onTabChange,
+  openDownloadTick,
+  onSearchChange,
+  discoverProvider: controlledDiscoverProvider,
+}: ModelsPageProps) {
+  // 快捷词覆盖值：只有在用户没有改动顶部搜索框时生效；受控 search 变化会立即让位。
+  const [localSearch, setLocalSearch] = useState<string | null>(null);
+  const activeSearch = tab === 'search' ? (localSearch ?? search) : search;
   const [models, setModels] = useState<ModelItem[]>([]);
   const [listMeta, setListMeta] = useState<ModelListResponse | null>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -247,7 +207,7 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
   const [bindForm, setBindForm] = useState<ModelBindPayload>({ provider: 'huggingface', repo_id: '', revision: 'main', token: '' });
   const [verifyingLocal, setVerifyingLocal] = useState(false);
 
-  const [download, setDownload] = useState<{ initial: DownloadInitial; key: number } | null>(null);
+  const [download, setDownload] = useState<{ initial: ModelDownloadInitial; key: number } | null>(null);
   const downloadKey = useRef(0);
   const lastOpenDownloadTick = useRef(openDownloadTick);
 
@@ -256,7 +216,11 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
   const [hotLoading, setHotLoading] = useState(false);
   const [hotError, setHotError] = useState('');
   const [hotTick, setHotTick] = useState(0);
-  const [discoverProvider, setDiscoverProvider] = useState<'all' | Provider>('all');
+  // 记住已请求过的 hotTick：只在首次进入热榜或点击刷新时加载，切换页签不会重复请求。
+  const hotRequestedTickRef = useRef<number | null>(null);
+  // 顶层 CommandBar 的来源选择通过 props 受控传入；未接线时内部默认 'all'。
+  const [internalDiscoverProvider] = useState<ModelSearchProvider>('all');
+  const discoverProvider = controlledDiscoverProvider ?? internalDiscoverProvider;
   const [discoverSort, setDiscoverSort] = useState<'downloads' | 'likes' | 'updated'>('downloads');
   const [searchResult, setSearchResult] = useState<DiscoverySearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -332,10 +296,16 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
   modelsRef.current = models;
 
   useEffect(() => stopPolling, [stopPolling]);
+  // 顶部搜索框（受控 search）一旦变化，点击快捷词产生的本地覆盖即失效。
+  useEffect(() => {
+    setLocalSearch(null);
+  }, [search]);
   useEffect(() => {
     setPage(1);
   }, [search, family, status, sort]);
   useEffect(() => {
+    // 只有本地模型库页签读取本地索引；search / hot 页签不访问 /api/models。
+    if (tab !== 'library') return;
     let active = true;
     setListLoading(true);
     setListError('');
@@ -348,7 +318,7 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
       .catch((error) => { if (active) setListError(messageOf(error, '加载模型库失败。')); })
       .finally(() => { if (active) setListLoading(false); });
     return () => { active = false; };
-  }, [search, family, status, sort, page, reloadTick]);
+  }, [tab, search, family, status, sort, page, reloadTick]);
 
   useEffect(() => {
     selectedRef.current = selectedId;
@@ -381,14 +351,20 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
   }, [selectedId, startPolling, stopPolling]);
 
   useEffect(() => {
-    if (tab !== 'discover') return;
+    // 热榜只在 hot 页签激活时加载（首次进入或 hotTick 变化）；保留已加载 state，
+    // 切换页签回来、或在顶部输入关键词做本地过滤时都不会重复请求。
+    if (tab !== 'hot') return;
+    if (hotRequestedTickRef.current === hotTick) return;
+    hotRequestedTickRef.current = hotTick;
     let active = true;
+    let settled = false;
     setHotLoading(true);
     setHotError('');
     Promise.allSettled([
       apiClient.discoveryLeaderboard('huggingface', 10, hotTick > 0),
       apiClient.discoveryLeaderboard('modelscope', 10, hotTick > 0),
     ]).then(([hfResult, msResult]) => {
+      settled = true;
       if (!active) return;
       const errors: string[] = [];
       if (hfResult.status === 'fulfilled') setHotHf(hfResult.value);
@@ -397,12 +373,21 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
       else errors.push(`ModelScope 热榜暂时不可用：${messageOf(msResult.reason, '请求失败')}`);
       setHotError(errors.join('；'));
     }).finally(() => { if (active) setHotLoading(false); });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      // 若请求尚未完成就离开页签，允许下次进入时重新加载，避免停在 hotLoading。
+      if (!settled) hotRequestedTickRef.current = null;
+    };
   }, [tab, hotTick]);
 
   useEffect(() => {
-    if (tab !== 'discover') return;
-    const query = search.trim();
+    // 在线搜索只由 search 页签发起；library / hot 页签绝不调用 discoverySearch。
+    if (tab !== 'search') {
+      setSearchLoading(false);
+      setSearchError('');
+      return;
+    }
+    const query = activeSearch.trim();
     if (!query) {
       setSearchResult(null);
       setSearchError('');
@@ -426,9 +411,9 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
       active = false;
       window.clearTimeout(timer);
     };
-  }, [tab, search, discoverProvider, discoverSort]);
+  }, [tab, activeSearch, discoverProvider, discoverSort]);
 
-  const openDownload = useCallback((initial: DownloadInitial = {}) => {
+  const openDownload = useCallback((initial: ModelDownloadInitial = {}) => {
     downloadKey.current += 1;
     setDownload({ initial, key: downloadKey.current });
   }, []);
@@ -448,18 +433,16 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
     setIntegrity(null);
   };
 
-  // ModelsPage owns its dialogs/drawer (they are not App-level dialogs), so it
-  // must handle Escape itself. App's global shortcut handler intentionally
-  // ignores key events inside [role="dialog"].
+  // ModelsPage 自己负责详情抽屉和绑定表单的 Esc。下载弹窗已抽成共享的
+  // ModelDownloadDialog（portal 到 body），由它自己处理 Esc / 遮罩；
+  // 这里在下载弹窗打开时直接忽略事件，既避免双关，也防止 Esc 穿透关掉下方抽屉。
   useEffect(() => {
-    if (!download && !selectedId) return;
+    if (!selectedId) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (download) return;
+      if (document.querySelector('[data-slot="select-content"][data-state="open"]')) return;
       event.preventDefault();
-      if (download) {
-        setDownload(null);
-        return;
-      }
       if (bindOpen) {
         setBindOpen(false);
         setBindError('');
@@ -562,61 +545,79 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
   const currentStatusMeta = MODEL_STATUS_META[currentStatus as keyof typeof MODEL_STATUS_META] || MODEL_STATUS_META.unbound;
   const lastCheck = integrity?.last_check;
   const issues = lastCheckIssues(lastCheck);
+  // 热榜页签：对已加载的热榜数据做本地过滤（空 query 返回全部）。
+  const hotQuery = search.trim();
+  const hotHfItems = hotHf ? filterHotModels(hotHf.items, hotQuery) : [];
+  const hotMsItems = hotMs ? filterHotModels(hotMs.items, hotQuery) : [];
+  const hotTotalLoaded = (hotHf?.items.length ?? 0) + (hotMs?.items.length ?? 0);
+  const hotFilteredCount = (hotHf ? hotHfItems.length : 0) + (hotMs ? hotMsItems.length : 0);
+  const searchQuery = activeSearch.trim();
+  const applyQuickSearch = (term: string) => {
+    setLocalSearch(term);
+    onSearchChange?.(term);
+  };
 
   return (
     <div className="view">
       <div className="page-head">
         <div>
           <h1 className="page-title">模型</h1>
-          <p className="page-sub">模型目录、完整性校验与 Hugging Face / ModelScope 在线发现。</p>
+          <p className="page-sub">模型库索引与完整性校验，Hugging Face / ModelScope 在线搜索与热榜。</p>
         </div>
         <div className="page-actions">
-          {root?.path ? <span className="chip chip-outline"><FolderIcon size={12} /> {root.path}</span> : null}
-          <span className={`status ${root?.available ? 'is-success' : 'is-muted'}`}>{root?.available ? '目录在线' : root?.path ? '目录离线' : '模型库未配置'}</span>
+          {root ? (
+            <>
+              {root.path ? <span className="chip chip-outline"><FolderIcon size={12} /> {root.path}</span> : null}
+              <span className={`status ${root.available ? 'is-success' : 'is-muted'}`}>{root.available ? '目录在线' : root.path ? '目录离线' : '模型库未配置'}</span>
+            </>
+          ) : null}
         </div>
       </div>
       <div className="subtabs" role="tablist" aria-label="模型视图">
-        <button type="button" className={`subtab ${tab === 'library' ? 'is-active' : ''}`} onClick={() => onTabChange('library')}>
+        <button type="button" role="tab" aria-selected={tab === 'library'} className={`subtab ${tab === 'library' ? 'is-active' : ''}`} onClick={() => onTabChange('library')}>
           模型库 <span className="subtab-count">{stats?.models ?? 0}</span>
         </button>
-        <button type="button" className={`subtab ${tab === 'discover' ? 'is-active' : ''}`} onClick={() => onTabChange('discover')}>
-          在线发现 <span className="subtab-count">热榜 + 搜索</span>
+        <button type="button" role="tab" aria-selected={tab === 'search'} className={`subtab ${tab === 'search' ? 'is-active' : ''}`} onClick={() => onTabChange('search')}>
+          在线搜索 <span className="subtab-count">{searchResult?.items.length ?? 0}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'hot'} className={`subtab ${tab === 'hot' ? 'is-active' : ''}`} onClick={() => onTabChange('hot')}>
+          热榜 <span className="subtab-count">{hotTotalLoaded}</span>
         </button>
       </div>
 
-      {tab === 'discover' ? (
+      {tab === 'search' ? (
         <div>
-          {search.trim() ? (
+          <div className="discovery-head">
+            <div className="discovery-title"><SearchIcon size={15} /> 在线搜索</div>
+            <div className="discovery-meta"><span className="dot" /><span>Hugging Face · ModelScope · 仅用于发现与预填下载</span></div>
+          </div>
+          {searchQuery ? (
             <div>
-              <div className="discovery-head">
-                <div className="discovery-title"><SearchIcon size={15} /> 双平台模型搜索</div>
-                <div className="discovery-meta"><span className="dot" /><span>在线检索 · 仅用于发现与预填下载</span></div>
-              </div>
               <div className="discover-search-bar">
                 <span className="result-count">
                   {searchLoading ? '正在搜索…' : searchResult ? <>找到 <b>{searchResult.items.length}</b> 个结果 <span className="muted">· 来自 {new Set(searchResult.items.map((item) => item.provider)).size} 个平台</span></> : '在线搜索'}
                 </span>
                 <span style={{ flex: 1 }} />
-                <div className="segmented" role="group" aria-label="搜索平台">
-                  {([['all', '全部平台'], ['huggingface', 'Hugging Face'], ['modelscope', 'ModelScope']] as const).map(([value, label]) => (
-                    <button key={value} type="button" className={discoverProvider === value ? 'is-active' : ''} onClick={() => setDiscoverProvider(value)}>{label}</button>
-                  ))}
-                </div>
-                <select className="ctrl" aria-label="结果排序" value={discoverSort} onChange={(event) => setDiscoverSort(event.target.value as 'downloads' | 'likes' | 'updated')}>
-                  <option value="downloads">下载量优先</option>
-                  <option value="likes">点赞优先</option>
-                  <option value="updated">最近更新</option>
-                </select>
+                {/* 来源选择由 App / CommandBar 顶层的共享 ModelSourceSelect 控制（同一 discoverProvider 状态），这里不再重复渲染平台切换按钮。 */}
+                <span className="toolbar-label">排序</span>
+                <Select value={discoverSort} onValueChange={(value) => setDiscoverSort(value as 'downloads' | 'likes' | 'updated')}>
+                  <SelectTrigger size="default" aria-label="结果排序" className="artifact-select"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" align="end" sideOffset={4} className="artifact-select-content">
+                    <SelectItem value="downloads">下载量优先</SelectItem>
+                    <SelectItem value="likes">点赞优先</SelectItem>
+                    <SelectItem value="updated">最近更新</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               {searchError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{searchError}</span></div> : null}
               {searchResult?.notice ? <p className="panel-note">{searchResult.notice}</p> : null}
               {searchResult?.errors?.length ? <p className="panel-note">{searchResult.errors.map((item) => `${item.provider}: ${item.message}`).join('；')}</p> : null}
-              {searchLoading && !searchResult ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在搜索双平台模型…</strong><p>将并行查询 Hugging Face 与 ModelScope，部分平台失败也会返回另一平台结果。</p></div> : null}
+              {searchLoading && !searchResult ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>{discoverProvider === 'all' ? '正在搜索双平台模型…' : `正在搜索 ${providerLabel(discoverProvider)} 模型…`}</strong><p>{discoverProvider === 'all' ? '将并行查询 Hugging Face 与 ModelScope，部分平台失败也会返回另一平台结果。' : '仅查询所选来源；可随时在上方搜索框旁切换来源。'}</p></div> : null}
               {!searchLoading && searchResult && searchResult.items.length === 0 ? (
                 <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有找到匹配的模型</strong><p>试试仓库 ID、模型名或更短的关键词。</p></div>
               ) : null}
               {searchResult && searchResult.items.length > 0 ? (
-                <div className="results">
+                <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-2">
                   {searchResult.items.map((item) => (
                     <DiscoveryCard key={`${item.provider}:${item.id}`} item={item} onDownload={() => openDownload({ provider: item.provider, repo_id: item.id, dir_name: item.name })} />
                   ))}
@@ -624,24 +625,73 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
               ) : null}
             </div>
           ) : (
-            <div>
-              <div className="discovery-head">
-                <div className="discovery-title"><SparklesIcon size={15} /> 双平台热榜</div>
-                <div className="discovery-meta">
-                  <span className="dot" /><span>Hugging Face 近 7 天 Trending · ModelScope 官方趋势</span>
-                  <button type="button" className="btn btn-secondary btn-sm" disabled={hotLoading} onClick={() => setHotTick((value) => value + 1)}>
-                    <RefreshCwIcon size={13} className={hotLoading ? 'spin' : ''} />刷新热榜
-                  </button>
-                </div>
-              </div>
-              {hotError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{hotError}</span></div> : null}
-              {hotLoading && !hotHf && !hotMs ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取双平台热榜…</strong><p>公网接口可能受网络与限流影响，仅影响在线发现，不影响本地模型库。</p></div> : null}
-              <div className="hot-grid">
-                {hotHf ? <HotCard title="Hugging Face Trending" sub="近 7 天 · 前 10" provider="huggingface" items={hotHf.items} notice={hotHf.notice} onDownload={(item) => openDownload({ provider: 'huggingface', repo_id: item.id, revision: 'main', dir_name: item.name })} /> : null}
-                {hotMs ? <HotCard title="ModelScope 官方趋势" sub="模型趋势 · 前 10" provider="modelscope" items={hotMs.items} notice={hotMs.notice} onDownload={(item) => openDownload({ provider: 'modelscope', repo_id: item.id, revision: 'master', dir_name: item.name })} /> : null}
+            <div className="rounded-xl border border-border bg-card p-6 text-center shadow-sm sm:p-8">
+              <span className="mx-auto inline-flex size-10 items-center justify-center rounded-xl bg-secondary text-primary">
+                <SearchIcon size={18} aria-hidden="true" />
+              </span>
+              <h2 className="mt-3 text-sm font-semibold text-foreground">搜索 Hugging Face 与 ModelScope 模型</h2>
+              <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-muted-foreground">
+                在上方搜索框输入模型名、仓库 ID 或关键词，即可同时检索公开模型并预填下载；不会自动发起在线请求。
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <span className="mr-1 text-[11px] text-muted-foreground">常用搜索</span>
+                {QUICK_SEARCH_TERMS.map((term) => (
+                  <Button
+                    key={term}
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="h-7 rounded-full px-3 text-xs! font-medium!"
+                    title={`搜索 ${term}`}
+                    onClick={() => applyQuickSearch(term)}
+                  >
+                    {term}
+                  </Button>
+                ))}
               </div>
             </div>
           )}
+        </div>
+      ) : tab === 'hot' ? (
+        <div>
+          <div className="discovery-head">
+            <div className="discovery-title"><SparklesIcon size={15} /> 双平台热榜</div>
+            <div className="discovery-meta">
+              <span className="dot" /><span>Hugging Face 近 7 天 Trending · ModelScope 官方趋势</span>
+              {hotQuery ? <span className="text-muted-foreground">· 本地筛选「{hotQuery}」：{hotFilteredCount} / {hotTotalLoaded} 条</span> : null}
+              <button type="button" className="btn btn-secondary btn-sm" disabled={hotLoading} onClick={() => setHotTick((value) => value + 1)}>
+                <RefreshCwIcon size={13} className={hotLoading ? 'spin' : ''} />刷新热榜
+              </button>
+            </div>
+          </div>
+          {hotError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{hotError}</span></div> : null}
+          {hotLoading && !hotHf && !hotMs ? <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取双平台热榜…</strong><p>公网接口可能受网络与限流影响，仅影响在线热榜，不影响本地模型库。</p></div> : null}
+          <div className="hot-grid">
+            {hotHf ? (
+              <HotCard
+                title="Hugging Face Trending"
+                sub="近 7 天 · 前 10"
+                provider="huggingface"
+                items={hotHfItems}
+                total={hotHf.items.length}
+                emptyText={hotQuery ? `Hugging Face 热榜中没有匹配「${hotQuery}」的模型` : 'Hugging Face 热榜暂无条目'}
+                notice={hotHf.notice}
+                onDownload={(item) => openDownload({ provider: 'huggingface', repo_id: item.id, revision: 'main', dir_name: item.name })}
+              />
+            ) : null}
+            {hotMs ? (
+              <HotCard
+                title="ModelScope 官方趋势"
+                sub="模型趋势 · 前 10"
+                provider="modelscope"
+                items={hotMsItems}
+                total={hotMs.items.length}
+                emptyText={hotQuery ? `ModelScope 热榜中没有匹配「${hotQuery}」的模型` : 'ModelScope 热榜暂无条目'}
+                notice={hotMs.notice}
+                onDownload={(item) => openDownload({ provider: 'modelscope', repo_id: item.id, revision: 'master', dir_name: item.name })}
+              />
+            ) : null}
+          </div>
         </div>
       ) : (
         <div>
@@ -654,27 +704,36 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
           </div>
           <div className="toolbar">
             <span className="toolbar-label">家族</span>
-            <select className="ctrl" aria-label="按家族筛选" value={family} onChange={(event) => setFamily(event.target.value)}>
-              <option value="">全部家族</option>
-              {(listMeta?.facets.families || []).map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
+            <Select value={family || ALL_FILTER_VALUE} onValueChange={(value) => setFamily(value === ALL_FILTER_VALUE ? '' : value)}>
+              <SelectTrigger size="default" aria-label="按家族筛选" className="artifact-select"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" align="start" sideOffset={4} className="artifact-select-content">
+                <SelectItem value={ALL_FILTER_VALUE}>全部家族</SelectItem>
+                {(listMeta?.facets.families || []).map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
+              </SelectContent>
+            </Select>
             <span className="toolbar-label">上游状态</span>
-            <select className="ctrl" aria-label="按上游状态筛选" value={status} onChange={(event) => setStatus(event.target.value)}>
-              <option value="">全部上游状态</option>
-              <option value="consistent">一致</option>
-              <option value="upstream_changed">上游已更新</option>
-              <option value="mismatch">存在差异</option>
-              <option value="pending">待校验</option>
-              <option value="verifying">校验中</option>
-              <option value="unbound">未绑定上游</option>
-            </select>
+            <Select value={status || ALL_FILTER_VALUE} onValueChange={(value) => setStatus(value === ALL_FILTER_VALUE ? '' : value)}>
+              <SelectTrigger size="default" aria-label="按上游状态筛选" className="artifact-select"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" align="start" sideOffset={4} className="artifact-select-content">
+                <SelectItem value={ALL_FILTER_VALUE}>全部上游状态</SelectItem>
+                <SelectItem value="consistent">一致</SelectItem>
+                <SelectItem value="upstream_changed">上游已更新</SelectItem>
+                <SelectItem value="mismatch">存在差异</SelectItem>
+                <SelectItem value="pending">待校验</SelectItem>
+                <SelectItem value="verifying">校验中</SelectItem>
+                <SelectItem value="unbound">未绑定上游</SelectItem>
+              </SelectContent>
+            </Select>
             <span className="toolbar-label">排序</span>
-            <select className="ctrl" aria-label="模型排序" value={sort} onChange={(event) => setSort(event.target.value)}>
-              <option value="modified">最近更新</option>
-              <option value="size">体积最大</option>
-              <option value="files">文件最多</option>
-              <option value="name">名称</option>
-            </select>
+            <Select value={sort} onValueChange={setSort}>
+              <SelectTrigger size="default" aria-label="模型排序" className="artifact-select"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" align="start" sideOffset={4} className="artifact-select-content">
+                <SelectItem value="modified">最近更新</SelectItem>
+                <SelectItem value="size">体积最大</SelectItem>
+                <SelectItem value="files">文件最多</SelectItem>
+                <SelectItem value="name">名称</SelectItem>
+              </SelectContent>
+            </Select>
             <span style={{ flex: 1 }} />
             <button type="button" className="btn btn-secondary btn-sm" disabled={listLoading} onClick={() => void refreshLibrary()}>
               <RefreshCwIcon size={13} className={listLoading ? 'spin' : ''} />刷新索引
@@ -695,7 +754,7 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
                         <tr key={model.id} data-open="model" style={{ cursor: 'pointer' }} onClick={() => setSelectedId(model.id)}>
                           <td>
                             <div className="col-model">
-                              <ModelMark name={model.name} family={model.family} />
+                              <ModelMark name={model.name} family={model.family} orgCandidates={[model.manifest?.repo_id, model.name, directoryNameOf(model.path)]} />
                               <div className="model-copy">
                                 <div className="model-name">{model.name}</div>
                                 <div className="model-repo">{model.family} · {model.manifest?.repo_id || model.path}</div>
@@ -751,7 +810,7 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
               ) : detail ? (
                 <>
                   <div className="drawer-hero">
-                    <ModelMark name={detail.name} family={detail.family} size="xl" />
+                    <ModelMark name={detail.name} family={detail.family} orgCandidates={[detail.manifest?.repo_id, detail.name, directoryNameOf(detail.path)]} size="xl" />
                     <div className="drawer-hero-copy">
                       <div className="drawer-overline">
                         <span className="readonly-overline"><ShieldCheckIcon size={11} />只读模型资产</span><span>·</span><span>{detail.kind_label}</span>
@@ -936,14 +995,16 @@ export function ModelsPage({ search, tab, onTabChange, openDownloadTick }: Model
       ) : null}
 
       {download ? (
-        <DownloadDialog
+        <ModelDownloadDialog
           key={download.key}
+          open
           initial={download.initial}
           onClose={() => setDownload(null)}
           onCreated={(task, dirName) => {
             setDownload(null);
-            toast.success(`已创建模型下载任务 #${task.id}（目录 ${dirName}）`);
-            setReloadTick((value) => value + 1);
+            toast.success(`模型下载任务 #${task.id} 已进入摆渡任务队列（目录：${dirName}）`, {
+              description: '可前往「摆渡任务」查看下载进度与日志；下载完成后会自动登记到模型库。',
+            });
           }}
         />
       ) : null}
@@ -957,6 +1018,8 @@ function HotCard({
   provider,
   items,
   notice,
+  total,
+  emptyText,
   onDownload,
 }: {
   title: string;
@@ -964,54 +1027,101 @@ function HotCard({
   provider: Provider;
   items: DiscoveryModel[];
   notice?: string;
+  /** 未经本地筛选的原始条目数；仅在过滤时用于显示 "命中 / 总数"。 */
+  total?: number;
+  emptyText?: string;
   onDownload: (item: DiscoveryModel) => void;
 }) {
+  const totalCount = total ?? items.length;
+  const filtered = totalCount !== items.length;
   return (
     <section className="hot-card" aria-label={title}>
       <header className="hot-head">
         <span className="hot-brand"><img src={providerIcon(provider)} alt="" /></span>
         <div className="hot-head-copy"><div className="hot-title">{title}</div><div className="hot-sub">{sub}</div></div>
-        <span className="chip chip-outline">Top {items.length}</span>
+        <span className="chip chip-outline">{filtered ? `${items.length} / ${totalCount}` : `Top ${items.length}`}</span>
       </header>
-      <div className="hot-list">
-        {items.map((item, index) => (
-          <div className="hot-row" key={item.id + index}>
-            <span className="hot-rank">{String(index + 1).padStart(2, '0')}</span>
-            <ModelMark name={item.name} family={guessFamily(item.name)} size="sm" />
-            <div className="hot-copy">
-              <span className="hot-name" title={item.id}>{item.author}<span> / </span>{item.name}</span>
-              <span className="hot-meta">{item.task_label || '模型'} · {item.updated_at ? `更新于 ${formatRelative(item.updated_at)}` : '热门模型'}</span>
+      {items.length > 0 ? (
+        <div className="hot-list">
+          {items.map((item, index) => (
+            <div className="hot-row" key={item.id + index}>
+              <span className="hot-rank">{String(index + 1).padStart(2, '0')}</span>
+              <ModelMark name={item.name} family={guessFamily(item.name)} orgCandidates={[item.author, item.id, item.name]} size="sm" />
+              <div className="hot-copy">
+                <span className="hot-name" title={item.id}>{item.author}<span> / </span>{item.name}</span>
+                <span className="hot-meta">{item.task_label || '模型'} · {item.updated_at ? `更新于 ${formatRelative(item.updated_at)}` : '热门模型'}</span>
+              </div>
+              <span className="hot-stat" title="下载量"><DownloadIcon size={10} /> {formatCount(item.downloads ?? item.stars ?? 0)}</span>
+              <button type="button" className="download-mini" aria-label={`下载 ${item.id}`} title="下载到模型库" onClick={() => onDownload(item)}>
+                <DownloadIcon size={12} aria-hidden="true" /><span>下载</span>
+              </button>
             </div>
-            <span className="hot-stat" title="下载量"><DownloadIcon size={10} /> {formatCount(item.downloads ?? item.stars ?? 0)}</span>
-            <button type="button" className="download-mini" aria-label={`下载 ${item.id}`} title="下载到模型库" onClick={() => onDownload(item)}><DownloadIcon size={14} /></button>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      ) : (
+        <div className="px-4 py-10 text-center text-xs leading-5 text-muted-foreground" role="status">{emptyText || '暂无热榜条目'}</div>
+      )}
       {notice ? <p className="panel-note" style={{ padding: '0 12px 9px' }}>{notice}</p> : null}
     </section>
   );
 }
 
 function DiscoveryCard({ item, onDownload }: { item: DiscoveryModel; onDownload: () => void }) {
+  const downloads = formatCount(item.downloads ?? 0);
+  const likes = formatCount(item.likes ?? item.stars ?? 0);
+  const description = item.description || `${item.task_label || '模型'}模型 · 来自 ${item.provider_label}`;
+  const taskLabel = item.task_label || '模型';
+
   return (
-    <article className="result-card">
-      <div className="result-top">
-        <ModelMark name={item.name} family={guessFamily(item.name)} size="md" />
-        <div className="result-title">
-          <div className="result-name">{item.name}</div>
-          <div className="result-repo">{item.id}</div>
+    <article className="flex h-full min-w-0 flex-col rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm transition-[border-color,box-shadow] duration-150 hover:border-primary/35 hover:shadow-md">
+      {/* 顶部：组织图标、名称 / 仓库、主操作按钮顶对齐 */}
+      <div className="flex items-start gap-3">
+        <ModelMark name={item.name} family={guessFamily(item.name)} orgCandidates={[item.author, item.id, item.name]} size="lg" />
+        <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[13px] font-semibold leading-5 text-foreground" title={item.name}>{item.name}</h3>
+            <p className="mt-0.5 truncate font-mono text-[11px] leading-4 text-muted-foreground" title={item.id}>{item.id}</p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 shrink-0 self-start gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs! font-semibold!"
+            title={`下载 ${item.id} 到模型库`}
+            onClick={onDownload}
+          >
+            <DownloadIcon className="size-3.5" aria-hidden="true" />下载到模型库
+          </Button>
         </div>
-        <button type="button" className="btn btn-primary btn-xs" onClick={onDownload}><DownloadIcon size={12} />下载到模型库</button>
       </div>
-      <div className="result-desc">{item.description || `${item.task_label || '模型'}模型 · 来自 ${item.provider_label}`}</div>
-      <div className="result-stats">
-        <span><DownloadIcon size={11} /> 下载 <b>{formatCount(item.downloads ?? 0)}</b></span>
-        <span><SparklesIcon size={11} /> 点赞 <b>{formatCount(item.likes ?? item.stars ?? 0)}</b></span>
-        {item.updated_at ? <span>更新于 {formatRelative(item.updated_at)}</span> : null}
-      </div>
-      <div className="result-actions">
-        <span className="result-provider"><img src={providerIcon(item.provider)} alt="" />{providerLabel(item.provider)}</span>
-        <span className="chip chip-outline">{item.task_label || '模型'}</span>
+      {/* 描述固定占两行高度，保证同一行卡片底部对齐 */}
+      <p className="mb-3 mt-3 line-clamp-2 min-h-10 text-xs leading-5 text-muted-foreground" title={description}>{description}</p>
+      {/* 统一 footer：左侧下载量 / 点赞（等宽数字同排），右侧来源 / 任务标签 */}
+      <div className="mt-auto flex min-h-10 items-center justify-between gap-3 border-t border-border/70 pt-3">
+        <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1" title={`下载量 ${downloads}`}>
+            <DownloadIcon size={13} aria-hidden="true" className="shrink-0" />
+            <span className="sr-only">下载量 </span>
+            <span className="inline-block min-w-[6ch] font-mono text-xs font-medium leading-5 tabular-nums text-foreground">{downloads}</span>
+          </span>
+          <span className="inline-flex items-center gap-1" title={`点赞数 ${likes}`}>
+            <SparklesIcon size={13} aria-hidden="true" className="shrink-0" />
+            <span className="sr-only">点赞数 </span>
+            <span className="inline-block min-w-[6ch] font-mono text-xs font-medium leading-5 tabular-nums text-foreground">{likes}</span>
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center justify-end gap-1.5">
+          <Badge variant="secondary" className="h-5 min-w-0 shrink gap-1 px-1.5 text-[11px] font-medium leading-none text-muted-foreground">
+            <img src={providerIcon(item.provider)} alt="" className="size-3.5 shrink-0 object-contain" />
+            <span className="min-w-0 truncate">{providerLabel(item.provider)}</span>
+          </Badge>
+          <Badge
+            variant="outline"
+            className="h-5 max-w-[8.5rem] shrink-0 px-1.5 text-[11px] font-medium leading-none text-muted-foreground"
+            title={taskLabel}
+          >
+            <span className="min-w-0 truncate">{taskLabel}</span>
+          </Badge>
+        </div>
       </div>
     </article>
   );

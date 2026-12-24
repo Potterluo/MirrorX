@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.features.images.bundle_schemas import ImageExportRequest
+from app.features.images.bundle_schemas import ImageExportRequest, clean_platform
 from app.features.models.orm import ImageBundle, RegistryImage
 from app.features.sync.discovery import DiscoveryError, list_tags
 from app.features.tasks.models import SyncTask
@@ -147,6 +147,10 @@ def _unique_bundle_name(db: Session, base: str) -> str:
 
 def create_export_task(db: Session, payload: ImageExportRequest) -> dict[str, Any]:
     try:
+        platform = clean_platform(payload.platform)
+    except ValueError as exc:
+        raise ImageError(str(exc), 422) from exc
+    try:
         root = store_root()
         root.mkdir(parents=True, exist_ok=True)
         (root / "images").mkdir(parents=True, exist_ok=True)
@@ -158,7 +162,12 @@ def create_export_task(db: Session, payload: ImageExportRequest) -> dict[str, An
     registry, repository, tag = split_image_ref(payload.source_image)
     base = payload.bundle_name or safe_bundle_name(f"{repository.split('/')[-1]}-{tag}")
     bundle_name = _unique_bundle_name(db, base)
-    spec = {"source_image": payload.source_image, "bundle_name": bundle_name, "tls_verify": bool(payload.tls_verify)}
+    spec = {
+        "source_image": payload.source_image,
+        "bundle_name": bundle_name,
+        "tls_verify": bool(payload.tls_verify),
+        "platform": platform,
+    }
     task = SyncTask(
         source_image=payload.source_image,
         target_image=f"{bundle_name}.tar",
@@ -216,6 +225,47 @@ def delete_bundle(db: Session, bundle_id: int) -> None:
 # ---------- Registry browser (read-only views of references known to MirrorX) ----------
 
 
+def configured_registries() -> list[str]:
+    """Return registry hosts from MANAGED_REGISTRIES (comma/JSON list).
+
+    This is the declarative source for the read-only Registry browser. Auth
+    credentials live separately in REGISTRY_AUTH_FILE (auth.json); a credential
+    file is never treated as a registry inventory.
+    """
+    raw = (settings.MANAGED_REGISTRIES or "").strip()
+    if not raw:
+        return []
+    entries: list[Any]
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            logger.warning("MANAGED_REGISTRIES is not valid JSON; ignoring it")
+            return []
+        if not isinstance(parsed, list):
+            logger.warning("MANAGED_REGISTRIES must be a JSON array; ignoring it")
+            return []
+        entries = parsed
+    else:
+        entries = re.split(r"[,;\s]+", raw)
+    hosts: list[str] = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            value = entry.get("registry") or entry.get("host") or entry.get("id") or ""
+        else:
+            value = entry
+        host = str(value or "").strip().lower()
+        host = re.sub(r"^https?://", "", host).rstrip("/")
+        host = host.split("/", 1)[0]
+        if not host or any(ch in host for ch in ('"', "'", "\x00")):
+            continue
+        if host in {"index.docker.io", "registry-1.docker.io"}:
+            host = "docker.io"
+        if host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
 def list_registries(db: Session) -> dict[str, Any]:
     refs = _known_refs(db)
     counts: dict[str, int] = {}
@@ -223,10 +273,21 @@ def list_registries(db: Session) -> dict[str, Any]:
         registry, repository, tag = split_image_ref(ref)
         counts.setdefault(registry, 0)
         counts[registry] += 1
-    items = [
-        {"id": registry, "label": registry, "online": True, "count": count}
-        for registry, count in sorted(counts.items(), key=lambda item: item[0])
-    ]
+    configured = set(configured_registries())
+    items = []
+    for registry in sorted(set(counts) | configured):
+        count = counts.get(registry, 0)
+        in_config = registry in configured
+        items.append(
+            {
+                "id": registry,
+                "label": registry,
+                "online": True,
+                "count": count,
+                "configured": in_config,
+                "source": "configured+known" if in_config and count else ("configured" if in_config else "known"),
+            }
+        )
     return {"items": items, "total": len(items)}
 
 

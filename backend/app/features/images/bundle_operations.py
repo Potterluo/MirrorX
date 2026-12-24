@@ -14,10 +14,16 @@ from pathlib import Path
 
 from app.config import settings
 from app.features.images import bundle_service as image_service
-from app.features.images.bundle_schemas import BUNDLE_NAME_RE, IMAGE_NAME_RE
+from app.features.images.bundle_schemas import BUNDLE_NAME_RE, IMAGE_NAME_RE, clean_platform
 from app.features.models.orm import ImageBundle
 
 logger = logging.getLogger(__name__)
+
+PLATFORM_PROBE_TIMEOUT = 30.0
+
+
+class PlatformProbeError(RuntimeError):
+    """Raised when skopeo cannot inspect an image's platform manifest."""
 
 
 def _now() -> datetime:
@@ -41,6 +47,14 @@ def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
             proc.kill()
         except (ProcessLookupError, OSError):
             pass
+
+
+async def _reap_process(proc: asyncio.subprocess.Process, timeout: float = 3.0) -> None:
+    """Best-effort wait for a killed probe process so it does not linger."""
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=timeout)
+    except Exception:
+        pass
 
 
 async def _stream_process(cmd: list[str], ctx, *, capture_stdout: bool = False) -> tuple[int, bytes, str]:
@@ -98,8 +112,16 @@ def _skopeo_prefix() -> list[str]:
     return cmd
 
 
-async def _run_skopeo_copy(ctx, source: str, oci_dir: Path, tls_verify: bool) -> None:
-    cmd = _skopeo_prefix() + ["copy", "--all"]
+async def _run_skopeo_copy(ctx, source: str, oci_dir: Path, tls_verify: bool, platform: str | None = None) -> None:
+    selected = clean_platform(platform)
+    cmd = _skopeo_prefix() + ["copy"]
+    if selected:
+        os_name, arch, *rest = selected.split("/")
+        cmd.extend([f"--override-os={os_name}", f"--override-arch={arch}"])
+        if rest:
+            cmd.append(f"--override-variant={rest[0]}")
+    else:
+        cmd.append("--all")
     authfile = settings.REGISTRY_AUTH_FILE
     if authfile and os.path.isfile(authfile):
         cmd.append(f"--authfile={authfile}")
@@ -117,6 +139,86 @@ async def _run_skopeo_inspect(ctx, oci_dir: Path) -> bytes:
     if code != 0 or not raw:
         raise RuntimeError(f"skopeo inspect --raw failed (exit {code}): {tail[:600] or 'empty output'}")
     return raw
+
+
+async def inspect_image_platforms(reference: str, tls_verify: bool = True) -> list[str]:
+    """Return supported platforms for an image manifest list via skopeo inspect.
+
+    This runs without a task/OperationContext so the API can probe before an
+    export task exists. Failures are raised as PlatformProbeError (or ValueError
+    for an invalid reference) and mapped to HTTP errors by the controller.
+    """
+    reference = str(reference or "").strip()
+    if not reference or not IMAGE_NAME_RE.match(reference) or ".." in reference:
+        raise ValueError("镜像引用格式不合法，例如 docker.io/library/nginx:latest")
+    cmd = _skopeo_prefix() + ["inspect", "--raw"]
+    authfile = settings.REGISTRY_AUTH_FILE
+    if authfile and os.path.isfile(authfile):
+        cmd.append(f"--authfile={authfile}")
+    if not tls_verify:
+        cmd.append("--tls-verify=false")
+    cmd.append(f"docker://{reference}")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **({"start_new_session": True} if os.name != "nt" else {}),
+        )
+    except FileNotFoundError as exc:
+        raise PlatformProbeError(f"未找到 skopeo 可执行文件：{settings.SKOPEO_PATH}") from exc
+    except OSError as exc:
+        raise PlatformProbeError(f"无法启动 skopeo 探测架构：{exc}") from exc
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=PLATFORM_PROBE_TIMEOUT)
+    except asyncio.TimeoutError as exc:
+        _kill_process_tree(proc)
+        await _reap_process(proc)
+        raise PlatformProbeError(f"探测镜像架构超时（{PLATFORM_PROBE_TIMEOUT:g} 秒），请检查镜像源或网络后重试。") from exc
+    except asyncio.CancelledError:
+        _kill_process_tree(proc)
+        await _reap_process(proc)
+        raise
+    code = proc.returncode if proc.returncode is not None else 1
+    if code != 0:
+        detail = (stderr or b"").decode("utf-8", errors="replace").strip()
+        if not detail:
+            detail = (stdout or b"").decode("utf-8", errors="replace").strip()
+        detail = " | ".join(detail.splitlines()[-3:])[:600] or "未知错误"
+        raise PlatformProbeError(f"探测镜像架构失败（退出码 {code}）：{detail}")
+    try:
+        data = json.loads((stdout or b"").decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise PlatformProbeError("镜像源返回的架构清单不是有效的 JSON。") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("manifests"), list):
+        return []
+    found: list[str] = []
+    for item in data["manifests"]:
+        if not isinstance(item, dict):
+            continue
+        platform = item.get("platform")
+        if not isinstance(platform, dict):
+            continue
+        os_name = str(platform.get("os") or "").strip().lower()
+        arch = str(platform.get("architecture") or "").strip().lower()
+        variant = str(platform.get("variant") or "").strip().lower()
+        if not os_name or not arch or os_name == "unknown" or arch == "unknown":
+            continue
+        name = f"{os_name}/{arch}" + (f"/{variant}" if variant and variant != "unknown" else "")
+        try:
+            name = clean_platform(name)
+        except ValueError:
+            continue
+        if name and name not in found:
+            found.append(name)
+    priority = {"linux/amd64": 0, "linux/arm64": 1, "linux/arm/v7": 2, "linux/arm/v6": 3}
+
+    def _sort_key(name: str) -> tuple[int, str]:
+        base = "/".join(name.split("/")[:2])
+        return (priority.get(base, 10), name)
+
+    found.sort(key=_sort_key)
+    return found
 
 
 def manifest_info(raw: bytes) -> tuple[str, list[str]]:
@@ -202,6 +304,10 @@ async def run_image_bundle_export(task, ctx) -> dict:
         return {"success": False, "error": "离线镜像包源镜像引用不合法。"}
     if not BUNDLE_NAME_RE.match(bundle_name) or ".." in bundle_name:
         return {"success": False, "error": "离线镜像包名称不合法。"}
+    try:
+        platform = clean_platform(spec.get("platform"))
+    except ValueError as exc:
+        return {"success": False, "error": f"离线镜像包架构参数不合法：{exc}"}
     tls_verify = bool(spec.get("tls_verify", True))
     db = ctx.session()
     bundle_row = None
@@ -243,10 +349,16 @@ async def run_image_bundle_export(task, ctx) -> dict:
         try:
             ctx.update_task(phase="pulling")
             ctx.emit(f"[mirrorx] 拉取镜像到本地 OCI 镜像仓：{source}")
-            await _run_skopeo_copy(ctx, source, oci_dir, tls_verify)
+            if platform:
+                await _run_skopeo_copy(ctx, source, oci_dir, tls_verify, platform=platform)
+            else:
+                # Keep the four-argument call for compatibility with existing
+                # handlers/tests that monkeypatch the old signature.
+                await _run_skopeo_copy(ctx, source, oci_dir, tls_verify)
             ctx.update_task(phase="inspecting")
             raw = await _run_skopeo_inspect(ctx, oci_dir)
-            digest, platforms = manifest_info(raw)
+            digest, detected_platforms = manifest_info(raw)
+            platforms = [platform] if platform else detected_platforms
             size_bytes, blobs = _directory_stats(oci_dir)
             ctx.update_task(phase="packaging")
             _make_tar(oci_dir, export_path)

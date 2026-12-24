@@ -37,7 +37,10 @@ import {
   taskDisplayPhase,
   taskKindLabel,
   taskProgressInfo,
+  taskCancelDescription,
+  taskRouteInfo,
   taskRunningLabel,
+  taskRunAction,
 } from '@/components/TaskPresentation';
 import type { SyncLog, SyncProgress, SyncTask } from '@/types';
 
@@ -396,7 +399,11 @@ export function TaskInspector({
 
   async function handleRun(taskToRun: SyncTask, forceFull = false) {
     const result = await act(`run-${taskToRun.id}`, () => runMutation.mutateAsync({ id: taskToRun.id, forceFull }));
-    if (result) toast.success(forceFull ? '全量重跑已入队' : '同步已入队');
+    if (result) {
+      const action = taskRunAction(taskToRun);
+      if (action) toast.success(action.toast);
+      else toast.success(forceFull ? '全量重跑已入队' : '同步已入队');
+    }
   }
 
   async function handlePause(taskToPause: SyncTask) {
@@ -431,9 +438,10 @@ export function TaskInspector({
 
   async function handleCopyRoute() {
     if (!task) return;
+    const route = taskRouteInfo(task);
     try {
-      await copyText(dst);
-      toast.success('目标镜像地址已复制');
+      await copyText(route.copyValue);
+      toast.success(route.copyToast);
     } catch {
       toast.error('复制失败，请检查浏览器剪贴板权限');
     }
@@ -449,6 +457,10 @@ export function TaskInspector({
   const src = task ? (task.source_repo || task.source_image || '—') : '';
   const dst = task ? (task.target_repo || task.target_image || '—') : '';
   const progressInfo = task ? taskProgressInfo(task) : null;
+  const routeInfo = task ? taskRouteInfo(task) : null;
+  const isArtifact = !!task && isArtifactTask(task);
+  const isBundleExport = task?.kind === 'image_bundle_export';
+  const runAction = task ? taskRunAction(task) : null;
   const confirmBusy = confirmation ? isBusy(`${confirmation.type}-${confirmation.task.id}`) : false;
 
   return (
@@ -504,10 +516,16 @@ export function TaskInspector({
               </div>
               <div className="mt-2 flex items-start gap-1.5 rounded-md bg-muted/50 px-2.5 py-2 font-mono text-[11px] leading-5 text-muted-foreground">
                 <div className="min-w-0 flex-1 break-all">
-                  <div><span className="font-sans">源</span> {src}</div>
-                  <div><span className="font-sans">目标</span> {dst}</div>
+                  <div><span className="font-sans">{routeInfo?.sourceLabel ?? '源'}</span> {src}</div>
+                  <div><span className="font-sans">{routeInfo?.targetLabel ?? '目标'}</span> {dst}</div>
                 </div>
-                <Button variant="ghost" size="icon-xs" aria-label="复制目标镜像地址" title="复制目标镜像地址" onClick={() => void handleCopyRoute()}>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={routeInfo?.copyLabel ?? '复制目标镜像地址'}
+                  title={routeInfo?.copyLabel ?? '复制目标镜像地址'}
+                  onClick={() => void handleCopyRoute()}
+                >
                   <CopyIcon />
                 </Button>
               </div>
@@ -546,16 +564,16 @@ export function TaskInspector({
             />
 
             <div className="flex flex-wrap gap-2 border-t bg-background/50 px-4 py-3">
-              {canRun && (
-                <Button size="sm" className="min-w-16 flex-1" title="执行同步" disabled={isBusy(`run-${task.id}`)} onClick={() => void handleRun(task)}>运行</Button>
+              {canRun && !isBundleExport && (
+                <Button size="sm" className="min-w-16 flex-1" title={runAction?.title ?? '执行同步'} disabled={isBusy(`run-${task.id}`)} onClick={() => void handleRun(task)}>{runAction?.label ?? '运行'}</Button>
               )}
               {(task.last_status === 'running' || task.last_status === 'queued') && (
                 <Button variant="outline" size="sm" className="min-w-16 flex-1" title="取消" disabled={isBusy(`cancel-${task.id}`)} onClick={() => setConfirmation({ type: 'cancel', task })}>取消</Button>
               )}
-              {task.status === 'active' && task.task_type !== 'once' && (
+              {task.status === 'active' && task.task_type !== 'once' && !isArtifact && (
                 <Button variant="outline" size="sm" className="min-w-16 flex-1" title="暂停" disabled={isBusy(`pause-${task.id}`)} onClick={() => void handlePause(task)}>暂停</Button>
               )}
-              {task.status === 'paused' && (
+              {task.status === 'paused' && !isArtifact && (
                 <Button variant="outline" size="sm" className="min-w-16 flex-1" title="恢复" disabled={isBusy(`resume-${task.id}`)} onClick={() => void handleResume(task)}>恢复</Button>
               )}
               {isRepoParent && (
@@ -564,7 +582,9 @@ export function TaskInspector({
                   <Button variant="outline" size="sm" className="min-w-16 flex-1" title="进入子任务视图" onClick={() => onViewChildren(task.id)}>子任务视图</Button>
                 </>
               )}
-              <Button variant="outline" size="sm" className="min-w-16 flex-1" title="编辑" onClick={() => onEdit(task)}>编辑</Button>
+              {!isArtifact && (
+                <Button variant="outline" size="sm" className="min-w-16 flex-1" title="编辑" onClick={() => onEdit(task)}>编辑</Button>
+              )}
               <Button variant="outline" size="sm" className="min-w-16 flex-1 text-destructive hover:text-destructive" title="删除" disabled={isBusy(`delete-${task.id}`)} onClick={() => setConfirmation({ type: 'delete', task })}>删除</Button>
             </div>
           </>
@@ -577,7 +597,9 @@ export function TaskInspector({
         description={
           confirmation?.type === 'delete'
             ? `任务及其执行日志将被永久删除。${confirmation.task.task_type === 'repo' && !confirmation.task.parent_id ? '全部子任务也会级联取消并删除。' : ''}此操作不可撤销。`
-            : '正在运行的同步及其 skopeo 子进程会被终止；排队任务会从队列移除。'
+            : confirmation
+              ? taskCancelDescription(confirmation.task)
+              : ''
         }
         confirmLabel={confirmation?.type === 'delete' ? '确认删除' : '确认取消任务'}
         destructive={confirmation?.type === 'delete'}

@@ -41,7 +41,7 @@ function discoveryItem(provider) {
 }
 
 async function mockApi(page) {
-  const state = { bound: false, verifyCreated: false, verifyFinished: false, requests: [] };
+  const state = { bound: false, verifyCreated: false, verifyFinished: false, tasks: [], requests: [] };
   await page.route(/^https?:\/\/localhost:\d+\/api\//, async (route, request) => {
     const url = new URL(request.url());
     const path = url.pathname;
@@ -52,9 +52,18 @@ async function mockApi(page) {
     const json = (data, status = 200) => route.fulfill({ status, json: data });
 
     if (path === "/api/health") return json({ status: "ok", version: "1.0.0" });
-    if (path === "/api/tasks/stats") return json({ total: 0, active: 0, paused: 0, completed: 0, queued: 0, success: 0, failed: 0, running: 0, children_total: 0, concurrency: { max_concurrent: 3, currently_running: 0, running_task_ids: [], slots_available: 3 } });
-    if (path === "/api/tasks" && method === "GET") return json({ items: [], total: 0, skip: 0, limit: 50 });
+    if (path === "/api/tasks/stats") return json({ total: state.tasks.length, active: state.tasks.length, paused: 0, completed: 0, queued: 0, success: 0, failed: 1, running: 0, children_total: 0, model_tasks: state.tasks.filter((task) => ["model_pull", "model_verify"].includes(task.kind)).length, concurrency: { max_concurrent: 3, currently_running: 0, running_task_ids: [], slots_available: 3 } });
+    if (path === "/api/tasks" && method === "GET") {
+      let items = state.tasks;
+      const kind = url.searchParams.get("kind");
+      if (kind) items = items.filter((task) => kind.split(",").includes(task.kind || "image_sync"));
+      const query = url.searchParams.get("search");
+      if (query) items = items.filter((task) => JSON.stringify(task).toLowerCase().includes(query.toLowerCase()));
+      return json({ items, total: items.length, skip: 0, limit: 50 });
+    }
     if (path === "/api/tasks" && method === "POST") return json(makeTask({ id: 900, source_image: body.source_image, target_image: body.target_image }), 201);
+    const runMatch = path.match(/^\/api\/tasks\/(\d+)\/run$/);
+    if (runMatch && method === "POST") return json({ message: `Task ${runMatch[1]} queued`, task_id: Number(runMatch[1]) });
     if (path === "/api/tasks/cron/describe") return json({ expression: url.searchParams.get("expr") || "", description: "解析" });
 
     if (path === "/api/models" && method === "GET") {
@@ -69,11 +78,21 @@ async function mockApi(page) {
     if (path === "/api/models/discovery/search") {
       const q = url.searchParams.get("q") || "";
       const provider = url.searchParams.get("provider") || "all";
-      const items = (provider === "modelscope" ? [discoveryItem("modelscope")] : provider === "huggingface" ? [discoveryItem("huggingface")] : [discoveryItem("huggingface"), discoveryItem("modelscope")]).map((item) => ({ ...item, id: `Qwen/${q}`, name: q, description: `搜索结果：${q}` }));
+      const items = (provider === "modelscope" ? [discoveryItem("modelscope")] : provider === "huggingface" ? [discoveryItem("huggingface")] : [discoveryItem("huggingface"), discoveryItem("modelscope")]).map((item) => {
+        if (q.toLowerCase().includes("meta")) return { ...item, id: "meta-llama/Llama-3.1-8B", author: "meta-llama", name: "Llama-3.1-8B", description: `搜索结果：${q}` };
+        if (q.toLowerCase().includes("mistral")) return { ...item, id: "mistralai/Mistral-7B-v0.3", author: "mistralai", name: "Mistral-7B-v0.3", description: `搜索结果：${q}` };
+        return { ...item, id: `Qwen/${q}`, author: "Qwen", name: q, description: `搜索结果：${q}` };
+      });
       return json({ query: q, provider, sort: url.searchParams.get("sort") || "downloads", limit: 12, items, errors: [], sources: [], fetched_at: now, cached: false });
     }
     if (path === "/api/models/download" && method === "POST") return json(makeTask({ id: 701, kind: "model_pull", last_status: "queued", source_image: body.repo_id }), 201);
-    if (path === "/api/images/sources" && method === "GET") return json({ enabled: true, sources: [], mirrors: [] });
+    if (path === "/api/images/sources" && method === "GET") return json({ enabled: true, sources: [{ id: "dockerhub", name: "Docker Hub", kind: "dockerhub", registry: "docker.io", description: "Docker Hub", builtin: true, searchable: true }], mirrors: [] });
+    if (path === "/api/images/search" && method === "GET") {
+      const q = url.searchParams.get("q") || "";
+      return json({ query: q, page: 1, page_size: 50, results: [{ source: "dockerhub", source_name: "Docker Hub", registry: "docker.io", repository: `library/${q}`, reference: `docker.io/library/${q}`, name: q, description: "示例镜像", url: "", official: true, stars: null, pulls: 1000, updated_at: now, latest_tag: "latest" }], sources: [{ id: "dockerhub", name: "Docker Hub", status: "ok", count: 1, total: 1, has_more: false, error: null, elapsed_ms: 12 }], has_more: false });
+    }
+    if (path === "/api/images/tags" && method === "GET") return json({ reference: url.searchParams.get("reference") || "", registry: "docker.io", repository: "library/nginx", source: { id: "docker.io", name: "Docker Hub 官方", kind: "upstream", upstream: "dockerhub", registry: "docker.io", image: "docker.io/library/nginx" }, tags: ["latest"], truncated: false });
+    if (path === "/api/images/bundle-platforms" && method === "GET") return json({ image: url.searchParams.get("image") || "", platforms: ["linux/amd64", "linux/arm64"] });
     if (path === "/api/models/public%3AQwen3-Demo" || path === "/api/models/public:Qwen3-Demo") {
       if (method === "GET") return json({ ...MODEL, bound: state.bound, manifest: state.bound ? MANIFEST : null, last_check: state.verifyFinished ? CONSISTENT : null, status: state.bound ? (state.verifyFinished ? "consistent" : "verifying") : "unbound", files: [{ path: "config.json", size: 900, kind: "json" }, { path: "model.safetensors", size: 2_500_000_000, kind: "weights" }], files_truncated: false });
     }
@@ -94,7 +113,7 @@ async function mockApi(page) {
       return json({ items: [{ id: 11, bundle_name: "vllm-ascend-v0.9.2", source_ref: "quay.io/ascend/vllm-ascend:v0.9.2", manifest_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111", platforms: ["linux/arm64", "linux/amd64"], size_bytes: 1_200_000_000, state: "exported", oci_path: "/data/image-store/images/vllm-ascend-v0.9.2/oci", export_path: "/data/image-store/exports/vllm-ascend-v0.9.2.tar", sidecar_path: "/data/image-store/exports/vllm-ascend-v0.9.2.json", tar_sha256: "sha256:abc", blobs: 8, task_id: 900, error: null, created_at: now, finished_at: now }], total: 1, store_enabled: true, store_path: "/data/image-store" });
     }
     if (path === "/api/images/bundles/export" && method === "POST") return json({ task: makeTask({ id: 901, kind: "image_bundle_export", last_status: "queued", source_image: body.source_image }), bundle_name: "vllm-ascend" }, 201);
-    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: 2 }], total: 1 });
+    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: 2, configured: true, source: "configured+known" }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured" }], total: 2 });
     if (path === "/api/registries/quay.io/images" && method === "GET") return json({ items: [{ id: "quay.io/ascend/vllm-ascend:v0.9.2", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.2", digest: "", platforms: [], size_bytes: 0, updated_at: "" }], total: 1, registry: "quay.io" });
     if (path === "/api/images/bundles/11" && method === "DELETE") return json({ ok: true });
     return json({ detail: `Not mocked: ${method} ${path}` }, 404);
@@ -114,7 +133,7 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByRole("heading", { name: "模型" })).toBeVisible();
     await expect(page).toHaveURL(/#\/models$/);
     await page.getByRole("button", { name: "摆渡任务", exact: true }).click();
-    const search = page.getByPlaceholder("搜索源镜像、目标镜像或仓库…");
+    const search = page.getByPlaceholder("搜索任务：镜像、模型或仓库…");
     await search.fill("nginx");
     await expect.poll(() => state.requests.some((req) => req.path === "/api/tasks" && req.search.includes("search=nginx"))).toBe(true);
   });
@@ -144,12 +163,13 @@ test.describe("MirrorX artifact console", () => {
 
   test("online discovery shows dual-platform hot boards, search and download prefill", async ({ page }) => {
     const state = await mockApi(page);
-    await page.goto("/#/models/discover");
+    await page.goto("/#/models/hot");
     await expect(page.getByText("双平台热榜", { exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Hugging Face Trending" })).toBeVisible();
     await expect(page.getByRole("region", { name: "ModelScope 官方趋势" })).toBeVisible();
-    await page.getByPlaceholder("搜索 Hugging Face / ModelScope 模型...").fill("qwen-search");
-    await expect(page.getByText("双平台模型搜索")).toBeVisible();
+    await page.getByRole("tab", { name: /在线搜索/ }).click();
+    await expect(page).toHaveURL(/#\/models\/search$/);
+    await page.getByPlaceholder("搜索在线模型：名称、组织或任务…").fill("qwen-search");
     await expect(page.getByText("Qwen/qwen-search").first()).toBeVisible();
     await page.getByRole("button", { name: "下载到模型库" }).first().click();
     const dialog = page.getByRole("dialog", { name: "下载模型到模型库" });
@@ -167,19 +187,12 @@ test.describe("MirrorX artifact console", () => {
 
   test("images page exports only and registry browser creates a normal sync task", async ({ page }) => {
     const state = await mockApi(page);
-    await page.goto("/#/images");
+    await page.goto("/#/images/local");
     await expect(page.getByText("vllm-ascend-v0.9.2").first()).toBeVisible();
     await expect(page.getByRole("button", { name: /导入|推送/ })).toHaveCount(0);
-    await page.getByRole("button", { name: "导出离线包", exact: true }).first().click();
-    const exportDialog = page.getByRole("dialog", { name: "导出离线镜像包" });
-    await expect(exportDialog).toBeVisible();
-    await exportDialog.locator("#export-source").fill("docker.io/library/nginx:latest");
-    await exportDialog.getByRole("button", { name: "创建导出任务" }).click();
-    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundles/export")).toBe(true);
-    expect(state.requests.find((req) => req.path === "/api/images/bundles/export").body.source_image).toBe("docker.io/library/nginx:latest");
-    await expect(exportDialog).toBeHidden();
+    await expect(page.getByRole("button", { name: "导出离线包", exact: true })).toHaveCount(0);
 
-    await page.getByRole("button", { name: /Registry 浏览/ }).click();
+    await page.getByRole("tab", { name: /Registry 浏览/ }).click();
     await expect(page.getByText("ascend/vllm-ascend").first()).toBeVisible();
     await page.getByRole("button", { name: "同步", exact: true }).click();
     const syncDialog = page.getByRole("dialog", { name: "新建镜像摆渡任务" });
@@ -199,19 +212,91 @@ test.describe("MirrorX artifact console", () => {
     await page.route(/\/api\/models\/discovery\/leaderboard\?provider=modelscope/, (route) =>
       route.fulfill({ status: 502, json: { detail: "ModelScope 不可达" } }),
     );
-    await page.goto("/#/models/discover");
+    await page.goto("/#/models/hot");
     await expect(page.getByRole("region", { name: "Hugging Face Trending" })).toBeVisible();
     await expect(page.getByText(/ModelScope 热榜暂时不可用/)).toBeVisible();
     await expect(page.getByRole("region", { name: "ModelScope 官方趋势" })).toHaveCount(0);
   });
 
+  test("tasks page opens the new-task dialog directly with a model download tab and lists model tasks without a retry button", async ({ page }) => {
+    const state = await mockApi(page);
+    state.tasks = [
+      makeTask({ id: 2, kind: "model_pull", source_image: "Systran/faster-whisper-tiny", target_image: "/mnt/model/faster-whisper-tiny", last_status: "failed", phase: "failed", spec: { provider: "huggingface", repo_id: "Systran/faster-whisper-tiny", revision: "main", dir_name: "faster-whisper-tiny" } }),
+      makeTask({ id: 3, kind: "model_verify", source_image: "Qwen/Qwen3-Demo", target_image: "上游一致性校验", last_status: "failed", phase: "failed", spec: { model_id: "public:Qwen3-Demo" } }),
+    ];
+    await page.goto("/#/tasks");
+    await expect(page.getByRole("button", { name: "搜索镜像", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "搜索模型", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "新任务", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "单个任务" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "批量导入" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "模型下载" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "搜索镜像" })).toHaveCount(0);
+    await page.getByRole("tab", { name: "模型下载" }).click();
+    await expect(page.locator("#dl-repo")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeHidden();
+
+    await expect(page.getByText("模型下载").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "重新下载模型" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "重试下载" })).toHaveCount(0);
+    await page.getByRole("tab", { name: /模型/ }).click();
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/tasks" && decodeURIComponent(req.search).includes("kind=model_pull,model_verify"))).toBe(true);
+    await expect(page.locator('[role="row"]').filter({ hasText: "Systran/faster-whisper-tiny" }).first()).toBeVisible();
+  });
+
+  test("model search source selector switches provider and discovery uses organisation icons", async ({ page }) => {
+    const state = await mockApi(page);
+    await page.goto("/#/models/search");
+    const sourceSelect = page.getByRole("combobox", { name: "选择模型搜索来源" });
+    await expect(sourceSelect).toBeVisible();
+    await sourceSelect.click();
+    await page.getByRole("option", { name: "Hugging Face" }).click();
+    await page.getByPlaceholder("搜索在线模型：名称、组织或任务…").fill("meta");
+    await expect(page.getByText("Llama-3.1-8B").first()).toBeVisible();
+    await expect(page.locator('img[src="/orgs/meta.svg"]').first()).toBeVisible();
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/models/discovery/search" && req.search.includes("provider=huggingface"))).toBe(true);
+  });
+
+  test("image search tab is driven by the top search input and calls the live image search API", async ({ page }) => {
+    const state = await mockApi(page);
+    await page.goto("/#/images");
+    await expect(page.getByRole("heading", { name: "镜像" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "镜像搜索" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByLabel("搜索镜像仓库")).toHaveCount(0);
+    await page.getByPlaceholder("搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…").fill("nginx");
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/search" && req.search.includes("q=nginx"))).toBe(true);
+    const result = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    await expect(result).toBeVisible();
+    await result.click();
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:latest");
+    await page.getByRole("button", { name: "探测架构", exact: true }).click();
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundle-platforms" && req.search.includes("image="))).toBe(true);
+    await page.getByRole("combobox", { name: "导出架构" }).click();
+    await page.getByRole("option", { name: "linux/arm64" }).click();
+    await page.getByRole("button", { name: "导出离线包 tar", exact: true }).click();
+    await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/images/bundles/export")).toBe(true);
+    const exported = state.requests.find((req) => req.method === "POST" && req.path === "/api/images/bundles/export");
+    expect(exported.body.source_image).toBe("docker.io/library/nginx:latest");
+    expect(exported.body.platform).toBe("linux/arm64");
+    const tabNames = (await page.getByRole("tab").allInnerTexts()).slice(0, 3).map((name) => name.replace(/\d+/g, "").trim());
+    expect(tabNames).toEqual(["镜像搜索", "Registry 浏览", "本地镜像包"]);
+    await page.getByRole("tab", { name: /本地镜像包/ }).click();
+    await expect(page).toHaveURL(/#\/images\/local$/);
+    await expect(page.getByText("IMAGE_STORE_PATH · /data/image-store").first()).toBeVisible();
+    await page.getByRole("tab", { name: "Registry 浏览" }).click();
+    await expect(page.getByText(/MANAGED_REGISTRIES/).first()).toBeVisible();
+    await expect(page.getByText("配置 + 引用").first()).toBeVisible();
+  });
+
   test("hash routing survives reload and keeps model sub-tabs addressable", async ({ page }) => {
     await mockApi(page);
-    await page.goto("/#/models/discover");
+    await page.goto("/#/models/hot");
     await expect(page.getByText("双平台热榜", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText("双平台热榜", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: /模型库/ }).first().click();
+    await page.getByRole("tab", { name: /模型库/ }).first().click();
     await expect(page).toHaveURL(/#\/models$/);
     await expect(page.getByRole("heading", { name: "模型" })).toBeVisible();
   });

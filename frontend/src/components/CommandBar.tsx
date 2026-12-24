@@ -1,6 +1,6 @@
 /** Global command bar: brand, search, developer links, theme, and creation. */
 
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useTheme } from 'next-themes';
 import {
   BookOpenIcon,
@@ -10,7 +10,6 @@ import {
   FileTextIcon,
   MonitorIcon,
   MoonIcon,
-  PackageIcon,
   PlusIcon,
   SearchIcon,
   SunIcon,
@@ -45,24 +44,24 @@ export function CommandBar({
   onSearchChange,
   searchRef,
   onCreate,
-  onSearchImages,
   createDisabled,
-  imageSearchDisabled,
+  searchAddon,
   page,
   onNavigate,
   placeholder = DEFAULT_SEARCH_PLACEHOLDER,
   primaryLabel = '新任务',
   onPrimary,
   primaryDisabled,
+  hidePrimary = false,
 }: {
   version?: string;
   search: string;
   onSearchChange: (value: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
   onCreate: () => void;
-  onSearchImages?: () => void;
   createDisabled?: boolean;
-  imageSearchDisabled?: boolean;
+  /** Optional compact control rendered beside the search input (e.g. model search source Select). */
+  searchAddon?: ReactNode;
   /** Optional artifact-hub navigation. Omit both page/onNavigate for the legacy task-only bar. */
   page?: 'tasks' | 'images' | 'models';
   onNavigate?: (page: 'tasks' | 'images' | 'models') => void;
@@ -70,6 +69,8 @@ export function CommandBar({
   primaryLabel?: string;
   onPrimary?: () => void;
   primaryDisabled?: boolean;
+  /** Pages whose primary action lives in the page itself can hide the header primary button. */
+  hidePrimary?: boolean;
 }) {
   const { theme, resolvedTheme, setTheme } = useTheme();
   const activePage = page ?? 'tasks';
@@ -111,8 +112,8 @@ export function CommandBar({
           </nav>
         ) : null}
 
-        <div className="relative order-last w-full sm:order-none sm:w-auto sm:min-w-56 sm:flex-1">
-          <div className="relative mx-auto w-full max-w-[560px]">
+        <div className="relative order-last flex w-full min-w-0 items-center gap-1.5 sm:order-none sm:w-auto sm:min-w-56 sm:flex-1">
+          <div className="relative mx-auto w-full min-w-0 max-w-[560px] flex-1">
             <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               ref={searchRef}
@@ -141,6 +142,7 @@ export function CommandBar({
               </kbd>
             )}
           </div>
+          {searchAddon ? <div className="shrink-0">{searchAddon}</div> : null}
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -222,34 +224,17 @@ export function CommandBar({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {onSearchImages ? (
+          {!hidePrimary ? (
             <Button
               size="sm"
-              variant="outline"
-              className="h-9 px-3"
-              onClick={onSearchImages}
-              disabled={imageSearchDisabled}
-              aria-label="搜索镜像"
-              title={
-                imageSearchDisabled
-                  ? '当前实例未启用镜像搜索'
-                  : '搜索 Docker Hub、Quay、GHCR 与代理镜像源'
-              }
+              className="ml-1 h-9 px-3.5 font-medium sm:px-4"
+              onClick={handlePrimary}
+              disabled={primaryActionDisabled}
             >
-              <PackageIcon data-icon="inline-start" />
-              <span className="hidden sm:inline">搜索镜像</span>
+              <PlusIcon data-icon="inline-start" />
+              {primaryLabel}
             </Button>
           ) : null}
-
-          <Button
-            size="sm"
-            className="ml-1 h-9 px-3.5 font-medium sm:px-4"
-            onClick={handlePrimary}
-            disabled={primaryActionDisabled}
-          >
-            <PlusIcon data-icon="inline-start" />
-            {primaryLabel}
-          </Button>
         </div>
       </div>
     </header>

@@ -16,7 +16,7 @@
 - **可观测**：SSE 实时日志流、最近执行历史、事件循环看门狗、`/api/ready` 暴露 skopeo 版本、失败 Webhook 通知
 - **镜像搜索**：聚合搜索 Docker Hub / Quay / GHCR、1ms / 轩辕 / 渡渡鸟镜像站及已配置的 Registry v2；一次搜索加载全部来源，结果区通过「全部来源 / 各来源」标签纯前端切换筛选，无分页；分页拉取完整标签列表（安全上限 3000），按标签并发探测官方源与代理镜像站是否已有镜像，选用可用来源后一键带入同步任务
 - **Web 控制台**：单页任务台账与抽屉式检查器（元数据、历史执行、实时终端）、仓库子任务视图、批量操作、暗/亮主题及 `j/k`、`Enter`、`Esc` 键盘导航；React 19 + TypeScript + shadcn/ui
-- **统一制品平台**：顶层「摆渡任务 / 镜像 / 模型」；保留任务台账镜像搜索与在线镜像搜索引擎，新增本地离线镜像包（**仅导出** OCI layout + tar + sidecar，不做导入/推送）与 Registry 引用浏览；模型域提供本地模型库、隐藏上游清单绑定、异步完整性校验、Hugging Face + ModelScope 热榜与搜索下载（Token 仅驻留内存）。
+- **统一制品平台**：顶层「摆渡任务 / 镜像 / 模型」。摆渡任务顶栏只保留任务搜索与「新任务」，新任务弹窗固定为「单个任务 / 批量导入 / 模型下载」三页签，模型下载不再另开一套弹窗。镜像域三个页签为「镜像搜索 / Registry 浏览 / 本地镜像包」：顶部搜索框直接驱动上游搜索 API，选中镜像并选择标签/镜像源后可探测架构并导出离线包（tar + OCI layout + sidecar，**仅导出**，不提供导入/推送）；Registry 浏览只读展示已知引用与标签缓存。模型域三个页签为「模型库 / 在线搜索 / 热榜」，在线搜索支持 Hugging Face / ModelScope / 全部来源选择、组织图标与等高结果卡片；模型库提供隐藏上游清单绑定与异步完整性校验（Token 仅驻留内存）。
 - **制品任务内核**：制品任务统一进入任务队列并共享日志/取消/Webhook；模型下载、完整性校验、镜像离线导出分别受独立并发槽位限制，不会挤占原有 3 槽镜像同步通道。
 
 ## 架构
@@ -107,13 +107,14 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `SKOPEO_SRC_PROXY` / `SKOPEO_DEST_PROXY` | 空 | 源/目的分别通过 skopeo `--src-proxy` / `--dest-proxy` 走指定代理 |
 | `DEFAULT_TARGET_REGISTRY` | `registry.example.com/your-project` | 默认目标仓库前缀（新建任务表单与 Agent API 兜底，经 `/api/health` 下发到 UI） |
 | `DEFAULT_RETRY_COUNT` | `3` | 应用层重试次数（skopeo 1.15+ 另有内置重试） |
-| `REGISTRY_AUTH_FILE` | `/etc/skopeo/auth.json` | registry 凭据文件路径 |
+| `REGISTRY_AUTH_FILE` | `/etc/skopeo/auth.json` | Registry 凭据文件（auth.json），仅用于 skopeo 同步与镜像搜索鉴权，不是 Registry 列表配置 |
 | `IMAGE_SEARCH_ENABLED` | `true` | 启用镜像搜索 API 与 Web 搜索入口 |
 | `IMAGE_SEARCH_PUBLIC_SOURCES` | `true` | 是否包含内置公网来源（Docker Hub / Quay / GHCR / 渡渡鸟）。内网可设 `false`，仅使用配置的代理搜索与自定义 Registry |
 | `IMAGE_SEARCH_TLS_VERIFY` | `true` | 是否校验镜像搜索的 HTTPS 证书。内网 TLS 拦截/自签环境优先安装企业根证书并设置 `SSL_CERT_FILE`；仅在无法信任证书时设为 `false`（不影响 skopeo 同步 TLS 设置） |
 | `IMAGE_SEARCH_TIMEOUT` | `8` | 单次搜索 / 标签分页 / 镜像源探测请求的超时（秒，各源并发；标签页由前端允许最长 90 秒） |
 | `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表（不含轩辕下载镜像源，但搜索源保留轩辕镜像搜索；包含 gh-proxy.org 主站/v4/v6/CDN 的 `/docker` 路径前缀代理，默认 `auto_select=false` 仅手动选用）；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`=`http`/`https`，同时控制 `/v1/search` 代理搜索协议；路径前缀代理可设 `prefix`，如 `"docker"`；可选 `auto_select` 默认 `true`，设为 `false` 后不允许自动选择、仅可手动选用；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启代理搜索） |
 | `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
+| `MANAGED_REGISTRIES` | 空 | 「镜像 → Registry 浏览」的受管 Registry 列表：逗号分隔主机名（如 `docker.io,quay.io,harbor.example.com`）或 JSON 数组；页面同时会显示已有任务 / 离线包引用到的 Registry。`auth.json` 只提供凭据，不用于发现 Registry |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
 | `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
@@ -201,7 +202,7 @@ export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"内网 Harbor","registry
 cd backend
 pip install -r requirements.txt -r requirements-dev.txt
 python -m uvicorn app.main:app --reload  # :8000
-python -m pytest tests/ -v               # 290 用例：in-memory SQLite，mock skopeo/scheduler/上游模型 SDK
+python -m pytest tests/ -v               # 325 用例：in-memory SQLite，mock skopeo/scheduler/上游模型 SDK
 
 # 默认 full 镜像会安装模型 SDK；本地开发若要跑真实模型下载/校验可额外安装：
 # pip install -r requirements-models.txt
@@ -211,7 +212,7 @@ cd frontend
 npm ci
 npm run dev                         # :3000，/api 代理到 :8000
 npm run typecheck && npm run build  # tsc 先行，类型错误即构建失败
-npx playwright test                 # 67 条 E2E：上游 v4.3.7 61 条 + 制品台 6 条，API 全 mock，无需后端
+npx playwright test                 # 61 passed / 9 skipped：制品台 9 条 + 上游其余 52 条；9 条旧弹窗内镜像搜索用例已随入口迁移退役，API 全 mock
 ```
 
 架构规则与敏感区域说明见 [`AGENTS.md`](AGENTS.md)；文档入口见 [`docs/README.md`](docs/README.md)。

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.features.images import bundle_operations as bundle_ops
 from app.features.images import bundle_service as svc
 from app.features.images.bundle_schemas import ImageExportRequest
 
@@ -18,6 +19,23 @@ def _raise(exc: svc.ImageError) -> None:
 @router.get("/images/bundles")
 def list_bundles(q: str = Query("", max_length=100), db: Session = Depends(get_db)):
     return svc.list_bundles(db, q=q)
+
+
+@router.get("/images/bundle-platforms")
+async def get_bundle_platforms(
+    image: str = Query(..., min_length=1, max_length=1000, description="Docker image reference including tag"),
+    tls_verify: bool = Query(True, description="Verify registry TLS certificates"),
+):
+    """Probe the image manifest list and return selectable platforms for export."""
+    try:
+        platforms = await bundle_ops.inspect_image_platforms(image, tls_verify=tls_verify)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except bundle_ops.PlatformProbeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"探测镜像架构失败：{exc}") from exc
+    return {"image": image.strip(), "platforms": platforms}
 
 
 @router.get("/images/bundles/{bundle_id}")

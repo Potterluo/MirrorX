@@ -162,6 +162,7 @@ export const apiClient = {
     if (params.search) search.set('search', params.search);
     if (params.last_status) search.set('last_status', params.last_status);
     if (params.task_type) search.set('task_type', params.task_type);
+    if (params.kind) search.set('kind', params.kind);
     if (params.parent_id !== undefined) {
       search.set('parent_id', String(params.parent_id));
     }
@@ -314,8 +315,12 @@ export const apiClient = {
     request(`/images/bundles${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   getImageBundle: (id: number): Promise<ImageBundle> => request(`/images/bundles/${id}`),
   deleteImageBundle: (id: number): Promise<{ ok: boolean }> => request(`/images/bundles/${id}`, { method: 'DELETE' }),
-  exportImageBundle: (payload: { source_image: string; bundle_name?: string | null; tls_verify?: boolean }): Promise<{ task: SyncTask; bundle_name: string }> =>
+  exportImageBundle: (payload: { source_image: string; bundle_name?: string | null; tls_verify?: boolean; platform?: string | null }): Promise<{ task: SyncTask; bundle_name: string }> =>
     request('/images/bundles/export', { method: 'POST', body: JSON.stringify(payload) }),
+  inspectImagePlatforms: (image: string, tlsVerify = true): Promise<{ image: string; platforms: string[] }> => {
+    const params = new URLSearchParams({ image, tls_verify: tlsVerify ? 'true' : 'false' });
+    return request(`/images/bundle-platforms?${params.toString()}`);
+  },
   listRegistries: (): Promise<{ items: RegistryInfo[]; total: number }> => request('/registries'),
   listRegistryImages: (registry: string, q = ''): Promise<RegistryImageListResponse> => {
     const params = new URLSearchParams();

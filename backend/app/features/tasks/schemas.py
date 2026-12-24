@@ -154,6 +154,7 @@ class TaskResponse(BaseModel):
     speed_bps: Optional[float] = None
     eta_seconds: Optional[int] = None
     result: Optional[dict] = None
+    spec: Optional[dict] = None
 
     @field_validator("kind", mode="before")
     @classmethod
@@ -168,6 +169,11 @@ class TaskResponse(BaseModel):
     @field_validator("result", mode="before")
     @classmethod
     def _result_default(cls, value):
+        return value if isinstance(value, dict) else None
+
+    @field_validator("spec", mode="before")
+    @classmethod
+    def _spec_default(cls, value):
         return value if isinstance(value, dict) else None
     created_at: datetime
     updated_at: datetime
@@ -292,6 +298,7 @@ class StatsResponse(BaseModel):
     failed: int
     running: int
     children_total: int
+    model_tasks: int = 0
     concurrency: ConcurrencyStats
     network: Optional[NetworkRate] = None
 

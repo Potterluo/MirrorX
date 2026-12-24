@@ -12,6 +12,7 @@ import {
   CheckIcon,
   DownloadIcon,
   ExternalLinkIcon,
+  LayersIcon,
   LoaderCircleIcon,
   PackageIcon,
   RadarIcon,
@@ -19,11 +20,20 @@ import {
   SearchIcon,
   StarIcon,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
+import { apiClient } from '@/api/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   useImageAvailability,
@@ -32,14 +42,22 @@ import {
   useImageTags,
 } from '@/hooks/useImageSearch';
 import { cn } from '@/lib/utils';
-import type { ImageAvailabilitySource, ImageSearchItem } from '@/types';
+import type { ImageAvailabilitySource, ImageSearchItem, SyncTask } from '@/types';
 
 // One backend request fetches the largest page supported by the API. The Web
 // UI then filters the loaded results by source locally; it never paginates.
 const RESULT_BATCH_SIZE = 50;
 const QUICK_QUERIES = ['vllm-ascend', 'vllm', 'sglang', 'cann', 'torch'];
+const EXTERNAL_SEARCH_DEBOUNCE_MS = 350;
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const UNKNOWN_LATENCY = Number.POSITIVE_INFINITY;
+const ALL_PLATFORMS = '__all__';
+
+function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === 'string' && error) return error;
+  return fallback;
+}
 
 function formatCount(value: number | null): string | null {
   if (value === null || !Number.isFinite(value)) return null;
@@ -129,14 +147,95 @@ function ResultCard({
   item,
   active,
   onSelect,
+  layout = 'dialog',
 }: {
   item: ImageSearchItem;
   active: boolean;
   onSelect: () => void;
+  layout?: 'dialog' | 'page';
 }) {
   const pulls = formatCount(item.pulls);
   const stars = formatCount(item.stars);
   const updated = formatDate(item.updated_at);
+  if (layout === 'page') {
+    return (
+      <article
+        className={cn('result-card image-result-card', active && 'is-selected')}
+        style={
+          active
+            ? {
+                borderColor: 'var(--primary)',
+                background: 'var(--primary-soft)',
+                boxShadow: '0 0 0 1px var(--primary-line)',
+              }
+            : undefined
+        }
+      >
+        <button
+          type="button"
+          data-image-ref={item.reference}
+          aria-pressed={active}
+          onClick={onSelect}
+          className="flex w-full min-w-0 flex-1 flex-col gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+        >
+          <div className="result-top">
+            <span className="bundle-icon">
+              <PackageIcon size={15} />
+            </span>
+            <div className="result-title">
+              <div className="result-name" title={item.name}>{item.name}</div>
+              <div className="result-repo" title={item.reference}>{item.reference}</div>
+            </div>
+            {item.official ? (
+              <Badge variant="success" className="h-4 shrink-0 px-1.5 text-[10px]">
+                官方
+              </Badge>
+            ) : null}
+          </div>
+          {item.description ? (
+            <p className="result-desc line-clamp-2">{item.description}</p>
+          ) : null}
+          <div className="result-stats">
+            {pulls ? (
+              <span>
+                <DownloadIcon className="size-3" />
+                {pulls} 次拉取
+              </span>
+            ) : null}
+            {stars ? (
+              <span>
+                <StarIcon className="size-3" />
+                {stars}
+              </span>
+            ) : null}
+            {updated ? <span>更新于 {updated}</span> : null}
+          </div>
+        </button>
+        <div className="result-actions flex-wrap">
+          <span className="result-provider">
+            <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+              {item.source_name}
+            </Badge>
+            {item.latest_tag ? (
+              <span className="text-[10px] text-muted-foreground">最新 {item.latest_tag}</span>
+            ) : null}
+          </span>
+          {item.url ? (
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              onClick={(event) => event.stopPropagation()}
+            >
+              上游页面
+              <ExternalLinkIcon className="size-3" />
+            </a>
+          ) : null}
+        </div>
+      </article>
+    );
+  }
   return (
     <div
       className={cn(
@@ -210,7 +309,28 @@ function ResultCard({
   );
 }
 
-export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }) {
+export function ImageSearchPanel({
+  onPick,
+  externalQuery,
+  hideSearchBar = false,
+  layout = 'dialog',
+  enableExport = false,
+  exportDisabled = false,
+  onExport,
+}: {
+  onPick: (image: string) => void;
+  /** When defined, the parent's search input drives this panel. */
+  externalQuery?: string;
+  /** Embedded mode: hide the internal query bar and quick-query buttons. */
+  hideSearchBar?: boolean;
+  /** `page` uses natural document flow and compact result cards; the default keeps the upstream task-dialog layout. */
+  layout?: 'dialog' | 'page';
+  /** Show the offline export section after an image is selected (ImagesPage only). */
+  enableExport?: boolean;
+  exportDisabled?: boolean;
+  /** Called after an offline export task is created successfully. */
+  onExport?: (result: { task: SyncTask; bundle_name: string; image: string }) => void;
+}) {
   const sourcesQuery = useImageSources();
   const [input, setInput] = useState('');
   const [queryError, setQueryError] = useState<string | null>(null);
@@ -220,11 +340,20 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
   const [tag, setTag] = useState('latest');
   const [tagFilter, setTagFilter] = useState('');
   const [chosenSourceId, setChosenSourceId] = useState<string | null>(null);
+  const [platforms, setPlatforms] = useState<string[]>([]);
+  const [selectedPlatform, setSelectedPlatform] = useState(ALL_PLATFORMS);
+  const [platformsError, setPlatformsError] = useState('');
+  const [platformNotice, setPlatformNotice] = useState('');
+  const [inspectingPlatforms, setInspectingPlatforms] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const checkRequestRef = useRef(0);
+  const platformRequestRef = useRef(0);
   const autoTagAppliedRef = useRef<string | null>(null);
   const tagEditedRef = useRef(false);
   const setupBodyRef = useRef<HTMLDivElement | null>(null);
   const availabilityRef = useRef<HTMLDivElement | null>(null);
+  const runSearchRef = useRef<(rawQuery?: string) => void>(() => {});
 
   const searchQuery = useImageSearch(
     submittedQuery
@@ -333,6 +462,7 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     }
     setSubmittedQuery(text);
   }
+  runSearchRef.current = runSearch;
 
   function selectItem(item: ImageSearchItem) {
     checkRequestRef.current += 1;
@@ -422,6 +552,105 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     );
   }
 
+  // Architecture probe results belong to the effective image (selected repo +
+  // tag + chosen source). Any change invalidates the previous platform list.
+  useEffect(() => {
+    platformRequestRef.current += 1;
+    setPlatforms([]);
+    setSelectedPlatform(ALL_PLATFORMS);
+    setPlatformsError('');
+    setPlatformNotice('');
+    setExportError('');
+    setInspectingPlatforms(false);
+  }, [effectiveImage]);
+
+  async function handleInspectPlatforms() {
+    if (!selected || !isTagValid || inspectingPlatforms) return;
+    const requestId = ++platformRequestRef.current;
+    setInspectingPlatforms(true);
+    setPlatformsError('');
+    setPlatformNotice('');
+    setExportError('');
+    try {
+      const data = await apiClient.inspectImagePlatforms(effectiveImage, true);
+      if (platformRequestRef.current !== requestId) return;
+      const nextPlatforms = Array.isArray(data.platforms)
+        ? Array.from(new Set(data.platforms.filter(Boolean)))
+        : [];
+      setPlatforms(nextPlatforms);
+      setSelectedPlatform(ALL_PLATFORMS);
+      if (nextPlatforms.length === 0) {
+        setPlatformNotice('未探测到可单独选择的架构，将按全部架构（未指定）导出。');
+      }
+    } catch (error) {
+      if (platformRequestRef.current !== requestId) return;
+      setPlatforms([]);
+      setSelectedPlatform(ALL_PLATFORMS);
+      const message = errorMessage(error, '请确认镜像引用有效，且后端已安装 skopeo。');
+      setPlatformsError(`架构探测失败：${message}`);
+      toast.error(`架构探测失败：${message}`);
+    } finally {
+      if (platformRequestRef.current === requestId) setInspectingPlatforms(false);
+    }
+  }
+
+  async function handleExportBundle() {
+    if (!selected || !isTagValid || exporting || inspectingPlatforms) return;
+    if (exportDisabled) {
+      setExportError('未配置 IMAGE_STORE_PATH 或存储路径为空，暂不能导出离线镜像包。');
+      return;
+    }
+    const image = effectiveImage;
+    const platform = selectedPlatform === ALL_PLATFORMS ? null : selectedPlatform;
+    setExporting(true);
+    setExportError('');
+    try {
+      const result = await apiClient.exportImageBundle({
+        source_image: image,
+        platform,
+        tls_verify: true,
+      });
+      toast.success(
+        `已创建离线镜像包导出任务 #${result.task.id}（${result.bundle_name}），可在「本地镜像包」查看进度`,
+      );
+      onExport?.({ task: result.task, bundle_name: result.bundle_name, image });
+    } catch (error) {
+      const message = errorMessage(error, '创建离线镜像包导出任务失败。');
+      setExportError(`导出失败：${message}`);
+      toast.error(`导出离线镜像包失败：${message}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  // External search mode: keep the local input in sync, but let the top-level
+  // query drive search. Effects depend on externalQuery only, so setInput /
+  // setSubmittedQuery in runSearch cannot feed back into another search.
+  useEffect(() => {
+    if (externalQuery === undefined) return;
+    setInput(externalQuery);
+    setQueryError(null);
+  }, [externalQuery]);
+
+  useEffect(() => {
+    if (externalQuery === undefined) return;
+    const text = externalQuery.trim();
+    if (!text) {
+      setQueryError(null);
+      setResultSource('all');
+      setSubmittedQuery(null);
+      clearSelection();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      runSearchRef.current(text);
+    }, EXTERNAL_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+    // clearSelection is a component-scoped reset helper; its setters/refs are
+    // stable, and this effect must only rerun when the external query changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalQuery]);
+
   if (sourcesQuery.isLoading) {
     return (
       <div className="space-y-3 py-2" aria-label="加载镜像搜索配置">
@@ -480,43 +709,60 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
     searchData.sources.length > 0 &&
     searchData.sources.every((status) => status.status === 'error');
 
+  const embedded = externalQuery !== undefined || hideSearchBar;
+  const isPage = layout === 'page';
+  const exportAvailable = enableExport || onExport !== undefined;
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative min-w-0 flex-1">
-          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            id="image-search-query"
-            type="search"
-            aria-label="搜索镜像仓库"
-            placeholder="搜索镜像仓库，如 nginx；GHCR 支持 owner:astral-sh"
-            value={input}
-            onChange={(event) => {
-              setInput(event.target.value);
-              if (queryError) setQueryError(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                runSearch();
-              }
-            }}
-            className="h-10 pl-9"
-            aria-invalid={!!queryError}
-          />
-        </div>
-        <Button type="button" className="h-10 shrink-0 px-4" onClick={() => runSearch()}>
-          <SearchIcon />
-          搜索
-        </Button>
-      </div>
-      {queryError ? (
-        <p role="alert" className="text-xs font-medium text-destructive">
-          {queryError}
-        </p>
+      {!hideSearchBar ? (
+        <>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                id="image-search-query"
+                type="search"
+                aria-label="搜索镜像仓库"
+                placeholder="搜索镜像仓库，如 nginx；GHCR 支持 owner:astral-sh"
+                value={input}
+                onChange={(event) => {
+                  setInput(event.target.value);
+                  if (queryError) setQueryError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    runSearch();
+                  }
+                }}
+                className="h-10 pl-9"
+                aria-invalid={!!queryError}
+              />
+            </div>
+            <Button type="button" className="h-10 shrink-0 px-4" onClick={() => runSearch()}>
+              <SearchIcon />
+              搜索
+            </Button>
+          </div>
+          {queryError ? (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {queryError}
+            </p>
+          ) : null}
+        </>
       ) : null}
 
-      <div className="grid min-h-0 gap-3 md:h-[min(60vh,38rem)] md:grid-cols-[minmax(0,1fr)_19rem]">
+      <div
+        className={cn(
+          'grid gap-3',
+          isPage
+            ? selected
+              ? 'items-start lg:grid-cols-[minmax(0,1fr)_21rem] xl:grid-cols-[minmax(0,1fr)_23rem]'
+              : 'grid-cols-1'
+            : 'min-h-0 md:h-[min(60vh,38rem)] md:grid-cols-[minmax(0,1fr)_19rem]',
+        )}
+      >
         <div
           data-testid="image-search-results-column"
           className="flex min-h-0 min-w-0 flex-col gap-2"
@@ -564,7 +810,12 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
           ) : null}
 
           {isInitialLoading ? (
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto" aria-label="正在搜索镜像">
+            <div
+              className={cn(
+                isPage ? 'grid gap-2 sm:grid-cols-2' : 'min-h-0 flex-1 space-y-2 overflow-y-auto',
+              )}
+              aria-label="正在搜索镜像"
+            >
               {[0, 1, 2].map((index) => (
                 <div key={index} className="rounded-lg border p-3">
                   <Skeleton className="h-4 w-2/5" />
@@ -607,59 +858,72 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
               </p>
             </div>
           ) : hasSearched ? (
-            <>
-              <div
-                className={cn(
-                  'flex max-h-[48vh] min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pr-1 md:max-h-none',
-                  searchQuery.isFetching && 'opacity-60',
-                )}
-              >
-                {visibleResults.map((item) => (
-                  <ResultCard
-                    key={`${item.source}:${item.reference}`}
-                    item={item}
-                    active={
-                      selected?.source === item.source &&
-                      selected.reference === item.reference
-                    }
-                    onSelect={() => selectItem(item)}
-                  />
-                ))}
-              </div>
-            </>
+            <div
+              className={cn(
+                isPage
+                  ? 'results'
+                  : 'flex max-h-[48vh] min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pr-1 md:max-h-none',
+                searchQuery.isFetching && 'opacity-60',
+              )}
+            >
+              {visibleResults.map((item) => (
+                <ResultCard
+                  key={`${item.source}:${item.reference}`}
+                  item={item}
+                  layout={layout}
+                  active={
+                    selected?.source === item.source &&
+                    selected.reference === item.reference
+                  }
+                  onSelect={() => selectItem(item)}
+                />
+              ))}
+            </div>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-10 text-center">
               <PackageIcon className="size-8 text-muted-foreground/60" />
-              <div className="mt-2 text-sm font-medium">搜索公共镜像目录</div>
-              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-                输入镜像或组织名并回车，一次搜索所有已启用来源；结果加载后可按来源标签切换查看，无需翻页。
-                找到镜像后即可检测代理站可用性并带入同步任务。
-              </p>
-              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                {QUICK_QUERIES.map((quick) => (
-                  <Button
-                    key={quick}
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => runSearch(quick)}
-                  >
-                    {quick}
-                  </Button>
-                ))}
+              <div className="mt-2 text-sm font-medium">
+                {hideSearchBar ? '从顶部搜索框开始检索镜像' : '搜索公共镜像目录'}
               </div>
+              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
+                {externalQuery !== undefined
+                  ? `${hideSearchBar ? '顶部' : '上方'}搜索框支持 Docker Hub、Quay、GHCR 与已配置的镜像搜索来源；输入镜像或组织名后会自动搜索，结果加载后可按来源标签切换查看，无需翻页。`
+                  : '输入镜像或组织名并回车，一次搜索所有已启用来源；结果加载后可按来源标签切换查看，无需翻页。'}
+                {`找到镜像后即可选择标签、检测镜像源可用性${exportAvailable ? '，并带入同步任务或导出离线镜像包。' : '并带入同步任务。'}`}
+              </p>
+              {!hideSearchBar ? (
+                <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                  {QUICK_QUERIES.map((quick) => (
+                    <Button
+                      key={quick}
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => runSearch(quick)}
+                    >
+                      {quick}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
         </div>
 
-        <aside
-          data-testid="image-search-setup-column"
-          className="flex min-h-0 min-w-0 flex-col gap-3 rounded-lg border bg-muted/25 p-3"
-        >
-          <div className="flex shrink-0 items-center gap-1.5 text-sm font-semibold">
-            <ArrowRightIcon className="size-4 text-primary" />
-            准备同步
-          </div>
+        {!isPage || selected ? (
+          <aside
+            data-testid="image-search-setup-column"
+            className={cn(
+              'flex min-w-0 flex-col gap-3',
+              isPage
+                ? 'order-first self-start rounded-xl border bg-card p-3.5 shadow-sm lg:order-none'
+                : 'min-h-0 rounded-lg border bg-muted/25 p-3',
+            )}
+          >
+            <div className="flex shrink-0 items-center gap-1.5 text-sm font-semibold">
+              <ArrowRightIcon className="size-4 text-primary" />
+              {isPage ? '同步设置' : '准备同步'}
+            </div>
           {!selected ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-background/50 px-3 py-8 text-center">
               <PackageIcon className="size-6 text-muted-foreground/60" />
@@ -673,7 +937,10 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
             <>
               <div
                 ref={setupBodyRef}
-                className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1"
+                className={cn(
+                  'flex flex-col gap-3',
+                  !isPage && 'min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1',
+                )}
               >
               <div className="space-y-1">
                 <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -838,10 +1105,110 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
                     </p>
                   ) : null}
                 </div>
-              ) : null}
-              </div>
+                ) : null}
+                </div>
 
-              <div className="shrink-0 space-y-2 border-t pt-2.5">
+                {exportAvailable && selected ? (
+                  <div className="space-y-2.5 rounded-lg border border-border/70 bg-background/50 p-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-medium">
+                          <DownloadIcon className="size-3.5 text-primary" />
+                          离线导出
+                        </div>
+                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                          探测镜像架构后可按需选择单个架构；不选则按全部架构导出 tar + sidecar。
+                        </p>
+                      </div>
+                      <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px] font-normal">
+                        tar + sidecar
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!isTagValid || inspectingPlatforms || exporting}
+                        onClick={() => void handleInspectPlatforms()}
+                      >
+                        {inspectingPlatforms ? (
+                          <LoaderCircleIcon className="animate-spin" />
+                        ) : (
+                          <LayersIcon />
+                        )}
+                        {inspectingPlatforms ? '正在探测…' : '探测架构'}
+                      </Button>
+                      {platforms.length > 0 ? (
+                        <span className="text-[11px] text-muted-foreground">
+                          探测到 {platforms.length} 个架构
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="image-export-platform" className="text-[11px] text-muted-foreground">
+                        导出架构
+                      </Label>
+                      <Select
+                        value={selectedPlatform}
+                        onValueChange={setSelectedPlatform}
+                        disabled={!isTagValid || inspectingPlatforms || exporting || exportDisabled}
+                      >
+                        <SelectTrigger
+                          id="image-export-platform"
+                          className="w-full"
+                          aria-label="导出架构"
+                        >
+                          <SelectValue placeholder="全部架构（未指定）" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={ALL_PLATFORMS}>全部架构（未指定）</SelectItem>
+                          {platforms.map((platform) => (
+                            <SelectItem key={platform} value={platform}>
+                              {platform}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {platformsError ? (
+                      <p role="alert" className="break-words text-[11px] leading-4 text-destructive">
+                        {platformsError}
+                      </p>
+                    ) : null}
+                    {platformNotice ? (
+                      <p role="status" className="text-[11px] leading-4 text-muted-foreground">
+                        {platformNotice}
+                      </p>
+                    ) : null}
+                    {exportDisabled ? (
+                      <p role="status" className="text-[11px] leading-4 text-warning">
+                        未配置 IMAGE_STORE_PATH 或存储路径为空，暂不能导出离线镜像包。
+                      </p>
+                    ) : null}
+                    {exportError ? (
+                      <p role="alert" className="break-words text-[11px] leading-4 text-destructive">
+                        {exportError}
+                      </p>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="w-full"
+                      disabled={!isTagValid || exporting || inspectingPlatforms || exportDisabled}
+                      onClick={() => void handleExportBundle()}
+                    >
+                      {exporting ? (
+                        <LoaderCircleIcon className="animate-spin" />
+                      ) : (
+                        <DownloadIcon />
+                      )}
+                      {exporting ? '正在创建导出任务…' : '导出离线包 tar'}
+                    </Button>
+                  </div>
+                ) : null}
+
+                <div className="shrink-0 space-y-2 border-t pt-2.5">
               <div className="space-y-1">
                 <div className="text-[11px] text-muted-foreground">
                   {selectedAvailability ? '将使用所选来源' : '将使用上游引用'}
@@ -867,12 +1234,17 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
                 填入任务表单
               </Button>
               <p className="text-[11px] leading-4 text-muted-foreground">
-                填入后可继续调整目标、Cron 与 TLS 选项。
+                {embedded
+                  ? exportAvailable
+                    ? '填入后可继续填写目标镜像并创建同步任务，或直接使用上方离线导出。'
+                    : '填入后可继续填写目标镜像并创建同步任务。'
+                  : '填入后可继续调整目标、Cron 与 TLS 选项。'}
               </p>
               </div>
             </>
           )}
-        </aside>
+          </aside>
+        ) : null}
       </div>
     </div>
   );

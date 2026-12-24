@@ -76,6 +76,8 @@ class TaskRepository:
                 | SyncTask.target_image.ilike(pattern)
                 | SyncTask.source_repo.ilike(pattern)
                 | SyncTask.target_repo.ilike(pattern)
+                | SyncTask.kind.ilike(pattern)
+                | SyncTask.spec_json.ilike(pattern)
             )
 
         total = query.count()
@@ -248,6 +250,10 @@ class TaskRepository:
         children_total = self.db.query(func.count(SyncTask.id)).filter(
             SyncTask.parent_id.isnot(None)
         ).scalar()
+        model_tasks = self.db.query(func.count(SyncTask.id)).filter(
+            parent_filter,
+            SyncTask.kind.in_(["model_pull", "model_verify"]),
+        ).scalar()
 
         return {
             "total": total or 0,
@@ -259,4 +265,5 @@ class TaskRepository:
             "failed": last_status_dict.get("failed", 0),
             "running": last_status_dict.get("running", 0),
             "children_total": children_total or 0,
+            "model_tasks": model_tasks or 0,
         }
