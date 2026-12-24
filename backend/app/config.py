@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     # Set to "none" to disable mirror probing, or provide a JSON array of
     # {"id": "...", "name": "...", "upstream": "dockerhub|quay|ghcr",
     #  "registry": "mirror.example.com", "scheme": "https",
+    #  "prefix": "docker",
     #  "search": true, "search_registry": "search.example.com",
     #  "search_name": "My Search"}. "scheme" may be "http" for internal
     #  registries and also controls the /v1/search proxy scheme. Optional

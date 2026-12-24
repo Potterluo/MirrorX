@@ -399,7 +399,7 @@ flowchart TB
 | `controller.py` | `/api/images/sources`、`/search`、`/tags`、`/availability` 只读接口 |
 | `service.py` | 并发聚合各搜索源、按来源隔离失败、跨来源按规范引用去重（`dedupe=false` 时保留各来源原始结果供前端标签筛选）、标签排序与兜底、并发 manifest 可用性探测 |
 | `providers.py` | Docker Hub / Quay / GHCR 公共目录与 GitHub 包搜索解析、1ms/轩辕 `/v1/search` 代理搜索、渡渡鸟（docker.aityp.com）缓存索引、自定义 Registry v2 `_catalog` 搜索（缓存 60 s）；标签分页拉取（上限 3000） |
-| `registry.py` | 镜像引用规范化、Bearer/Basic 认证、`/tags/list` 同源 Link 分页、manifest HEAD、`/_catalog` 分页等 Registry v2 HTTP 封装 |
+| `registry.py` | 镜像引用规范化、路径前缀镜像源（`prefix`，如在镜像引用/标签/manifest 请求中加上 `docker/`）、Bearer/Basic 认证、`/tags/list` 同源 Link 分页、manifest HEAD、`/_catalog` 分页等 Registry v2 HTTP 封装 |
 | `config.py` | 仅由环境变量提供的代理镜像站（可选开启 `/v1/search` 代理搜索）与额外 Registry 配置（拒绝从请求参数接受任意探测地址） |
 
 搜索只读：不会创建、入队或修改同步任务；前端选中镜像仅预填任务表单。搜索来源包括官方目录、实现
@@ -1156,7 +1156,7 @@ sequenceDiagram
 
 标签完整性：Docker Hub 标签 API 以每页 100 条并发分页（并发 6）拉完；Registry v2 `/tags/list` 跟随同源 `Link` 分页；两者共享 3000 条安全上限。前端用可滚动、可筛选的标签列表展示全部已加载标签，并保留手动输入框。Skopeo 没有镜像搜索命令，只有针对已知仓库的 `skopeo list-tags`（仓库同步发现已使用）；镜像搜索的标签列表直接走 HTTP API，不依赖本机 skopeo。
 
-代理站通过 `IMAGE_SEARCH_MIRRORS` 配置：空值使用内置公共代理站列表（默认下载/探测列表不含轩辕，仅保留其默认搜索源），`none` 关闭探测及代理搜索，JSON 数组完全覆盖。对 Docker Hub 镜像站可选 `search`、`search_registry`、`search_name` 开启代理搜索；`scheme` 可为 `http`/`https`，同时用于镜像站 Registry API 与该镜像站的 `/v1/search` 代理搜索。探测只访问 `docker.io`、`quay.io`、`ghcr.io`、已配置 Registry 与已配置镜像站，URL 不接受客户端传入，避免 SSRF。`IMAGE_SEARCH_TIMEOUT` 默认 8 秒，作用于单次请求/单页/单候选探测；搜索来源、探测候选与标签分页均并发执行。镜像源别名（如 `docker.1ms.run/library/nginx`）会被规范化回上游引用，再映射到同一 upstream 的候选列表。
+代理站通过 `IMAGE_SEARCH_MIRRORS` 配置：空值使用内置公共代理站列表（默认下载/探测列表不含轩辕，仅保留其默认搜索源；包含 gh-proxy.org 主站/v4/v6/CDN 的 `/docker` 路径前缀代理），`none` 关闭探测及代理搜索，JSON 数组完全覆盖。对 Docker Hub 镜像站可选 `search`、`search_registry`、`search_name` 开启代理搜索；`scheme` 可为 `http`/`https`，同时用于镜像站 Registry API 与该镜像站的 `/v1/search` 代理搜索；`prefix` 用于路径前缀代理（镜像引用、`/v2/.../tags/list` 与 `/v2/.../manifests/...` 都会使用 `prefix/` + 仓库路径，例如 `gh-proxy.org/docker/library/nginx:latest`）。`docker.1panel.top` 实测匿名请求返回上游 Docker Hub 429，不列入默认源。探测只访问 `docker.io`、`quay.io`、`ghcr.io`、已配置 Registry 与已配置镜像站，URL 不接受客户端传入，避免 SSRF。`IMAGE_SEARCH_TIMEOUT` 默认 8 秒，作用于单次请求/单页/单候选探测；搜索来源、探测候选与标签分页均并发执行。镜像源别名（如 `docker.1ms.run/library/nginx`）会被规范化回上游引用，再映射到同一 upstream 的候选列表。
 
 内网部署：
 

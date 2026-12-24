@@ -29,6 +29,7 @@ class ImageMirrorInfo(BaseModel):
     upstream: UpstreamKind = Field(description="Upstream catalog this mirror proxies")
     registry: str = Field(description="Mirror registry host (without scheme)")
     scheme: str = "https"
+    prefix: str = Field("", description="Optional repository path prefix for path-prefix proxies, e.g. 'docker'")
     description: str = ""
 
 

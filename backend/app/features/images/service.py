@@ -96,6 +96,7 @@ def get_sources() -> ImageSearchSourcesResponse:
             upstream=mirror.upstream,  # type: ignore[arg-type]
             registry=mirror.registry,
             scheme=mirror.scheme,
+            prefix=mirror.prefix,
             description=mirror.description,
         )
         for mirror in get_mirrors()

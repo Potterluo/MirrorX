@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 _BUILTIN_UPSTREAMS = {"dockerhub", "quay", "ghcr"}
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$")
+_PREFIX_RE = re.compile(
+    r"^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$"
+)
 
 # Safety cap for tag listing. It is intentionally much larger than any
 # "first screen" limit: common large images (e.g. nginx with ~1,500 tags) are
@@ -43,6 +46,38 @@ DEFAULT_MIRRORS: tuple[dict, ...] = (
         "upstream": "dockerhub",
         "registry": "docker.m.daocloud.io",
         "description": "Docker Hub 代理（不提供标签列表，可探测 manifest）",
+    },
+    {
+        "id": "gh-proxy",
+        "name": "gh-proxy 镜像",
+        "upstream": "dockerhub",
+        "registry": "gh-proxy.org",
+        "prefix": "docker",
+        "description": "Docker Hub 代理（gh-proxy.org/docker 路径前缀，支持标签列表与拉取）",
+    },
+    {
+        "id": "gh-proxy-v4",
+        "name": "gh-proxy IPv4 镜像",
+        "upstream": "dockerhub",
+        "registry": "v4.gh-proxy.org",
+        "prefix": "docker",
+        "description": "Docker Hub 代理（gh-proxy.org IPv4 入口，/docker 路径前缀）",
+    },
+    {
+        "id": "gh-proxy-v6",
+        "name": "gh-proxy IPv6 镜像",
+        "upstream": "dockerhub",
+        "registry": "v6.gh-proxy.org",
+        "prefix": "docker",
+        "description": "Docker Hub 代理（gh-proxy.org IPv6 入口，/docker 路径前缀）",
+    },
+    {
+        "id": "gh-proxy-cdn",
+        "name": "gh-proxy CDN 镜像",
+        "upstream": "dockerhub",
+        "registry": "cdn.gh-proxy.org",
+        "prefix": "docker",
+        "description": "Docker Hub 代理（gh-proxy.org CDN 入口，/docker 路径前缀）",
     },
     {
         "id": "ghcr-nju",
@@ -82,6 +117,7 @@ class MirrorSpec:
     upstream: str
     registry: str
     scheme: str = "https"
+    prefix: str = ""
     description: str = ""
     search: bool = False
     search_registry: str = ""
@@ -174,6 +210,15 @@ def _clean_scheme(value: object) -> str:
     return "http" if isinstance(value, str) and value.strip().lower() == "http" else "https"
 
 
+def _clean_prefix(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    candidate = value.strip().strip("/").lower()
+    if not candidate or len(candidate) > 128 or not _PREFIX_RE.fullmatch(candidate):
+        return ""
+    return candidate
+
+
 def get_mirrors() -> list[MirrorSpec]:
     """Return configured proxy mirrors in order (built-ins by default)."""
     raw = settings.IMAGE_SEARCH_MIRRORS
@@ -181,7 +226,7 @@ def get_mirrors() -> list[MirrorSpec]:
 
     mirrors: list[MirrorSpec] = []
     seen_ids: set[str] = set()
-    seen_targets: set[tuple[str, str]] = set()
+    seen_targets: set[tuple[str, str, str]] = set()
     for item in data:
         upstream = str(item.get("upstream") or "").strip().lower()
         registry = _clean_host(item.get("registry"))
@@ -192,7 +237,11 @@ def get_mirrors() -> list[MirrorSpec]:
         if not mirror_id or mirror_id in seen_ids or mirror_id in {"docker.io", "quay.io", "ghcr.io", "all"}:
             logger.warning("Ignoring mirror with missing/duplicate/reserved id: %r", item.get("id"))
             continue
-        target = (upstream, registry)
+        prefix_raw = item.get("prefix")
+        prefix = _clean_prefix(prefix_raw)
+        if prefix_raw and not prefix:
+            logger.warning("Ignoring invalid mirror path prefix: %r", prefix_raw)
+        target = (upstream, registry, prefix)
         if target in seen_targets:
             continue
         name = str(item.get("name") or mirror_id).strip()[:80] or mirror_id
@@ -215,6 +264,7 @@ def get_mirrors() -> list[MirrorSpec]:
                 upstream=upstream,
                 registry=registry,
                 scheme=_clean_scheme(item.get("scheme")),
+                prefix=prefix,
                 description=str(item.get("description") or "").strip()[:240],
                 search=search_enabled,
                 search_registry=search_registry if search_enabled else "",

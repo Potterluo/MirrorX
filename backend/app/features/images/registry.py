@@ -15,7 +15,7 @@ import os
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import aiohttp
 
@@ -122,14 +122,19 @@ class RegistryEndpoint:
     upstream: str
     scheme: str = "https"
     tls_verify: bool = True
+    prefix: str = ""
     description: str = ""
 
     @property
     def base_url(self) -> str:
         return f"{self.scheme}://{self.probe_host}"
 
+    def repo_path(self, path: str) -> str:
+        """Repository path as exposed by this location (includes mirror prefix)."""
+        return f"{self.prefix}/{path}" if self.prefix else path
+
     def image_ref(self, path: str, tag: str | None = None) -> str:
-        ref = f"{self.registry}/{path}"
+        ref = f"{self.registry}/{self.repo_path(path)}"
         return f"{ref}:{tag}" if tag else ref
 
     def location_info(self, path: str, tag: str | None = None) -> ImageLocationInfo:
@@ -309,6 +314,7 @@ def _mirror_endpoint(mirror: MirrorSpec) -> RegistryEndpoint:
         upstream=mirror.upstream,
         scheme=mirror.scheme,
         tls_verify=settings.IMAGE_SEARCH_TLS_VERIFY,
+        prefix=mirror.prefix,
         description=mirror.description,
     )
 
@@ -573,7 +579,8 @@ async def fetch_tags(
     disables /tags/list.
     """
     base = endpoint.base_url
-    url: str | None = f"{base}/v2/{path}/tags/list"
+    api_path = endpoint.repo_path(path)
+    url: str | None = f"{base}/v2/{api_path}/tags/list"
     params: dict[str, str] | None = {"n": str(page_size)}
     tags: list[str] = []
     seen: set[str] = set()
@@ -592,7 +599,7 @@ async def fetch_tags(
                     endpoint,
                     "GET",
                     url,
-                    path=path,
+                    path=api_path,
                     headers={"Accept": "application/json"},
                     params=params,
                 )
@@ -621,6 +628,8 @@ async def fetch_tags(
         next_url = _next_link(_header(result.headers, "Link"), url)
         if next_url and not _same_origin(next_url, base):
             next_url = None
+        if next_url:
+            next_url = _with_path_prefix(next_url, endpoint.prefix)
         url = next_url
         params = None
 
@@ -649,7 +658,8 @@ async def check_manifest(
     timeout: float,
 ) -> ManifestCheck:
     """Check whether ``tag`` exists on one registry location via manifest HEAD."""
-    url = f"{endpoint.base_url}/v2/{path}/manifests/{tag}"
+    api_path = endpoint.repo_path(path)
+    url = f"{endpoint.base_url}/v2/{api_path}/manifests/{tag}"
     headers = {"Accept": MANIFEST_ACCEPT}
     try:
         async with asyncio.timeout(timeout):
@@ -658,7 +668,7 @@ async def check_manifest(
                 endpoint,
                 "HEAD",
                 url,
-                path=path,
+                path=api_path,
                 headers=headers,
             )
             if result.status == 405:
@@ -668,7 +678,7 @@ async def check_manifest(
                     endpoint,
                     "GET",
                     url,
-                    path=path,
+                    path=api_path,
                     headers=headers,
                 )
     except RegistryAccessError as exc:
@@ -710,6 +720,24 @@ def _next_link(link_header: str, current_url: str) -> str | None:
         if match:
             return urljoin(current_url, match.group(1))
     return None
+
+
+def _with_path_prefix(url: str, prefix: str) -> str:
+    """Ensure a proxy's pagination Link keeps the configured path prefix.
+
+    Path-prefix proxies such as gh-proxy.org/docker may return a Registry v2
+    Link relative to the upstream root (``/v2/library/nginx/tags/list``), which
+    would 404 if followed as-is. Re-inject the mirror prefix after ``/v2/``.
+    """
+    if not prefix:
+        return url
+    parts = urlsplit(url)
+    if parts.path.startswith(f"/v2/{prefix}/"):
+        return url
+    if not parts.path.startswith("/v2/"):
+        return url
+    new_path = f"/v2/{prefix}/{parts.path[len('/v2/'):]}"
+    return urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, parts.fragment))
 
 
 def _same_origin(url: str, base_url: str) -> bool:

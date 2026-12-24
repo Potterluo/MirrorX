@@ -221,6 +221,7 @@ export interface ImageMirrorInfo {
   upstream: ImageMirrorUpstream;
   registry: string;
   scheme: string;
+  prefix?: string;
   description: string;
 }
 

@@ -120,6 +120,16 @@ class TestMirrorConfig:
         # 轩辕's pull mirror currently returns 403; keep it out of default
         # download/probe mirrors while retaining its search provider below.
         assert "docker-xuanyuan" not in {mirror.id for mirror in mirrors}
+        by_id = {mirror.id: mirror for mirror in mirrors}
+        for mirror_id, host in {
+            "gh-proxy": "gh-proxy.org",
+            "gh-proxy-v4": "v4.gh-proxy.org",
+            "gh-proxy-v6": "v6.gh-proxy.org",
+            "gh-proxy-cdn": "cdn.gh-proxy.org",
+        }.items():
+            assert by_id[mirror_id].upstream == "dockerhub"
+            assert by_id[mirror_id].registry == host
+            assert by_id[mirror_id].prefix == "docker"
 
     def test_custom_mirror_json(self):
         raw = json.dumps(
@@ -134,6 +144,95 @@ class TestMirrorConfig:
         assert [mirror.id for mirror in mirrors] == ["my-hub"]
         assert mirrors[0].scheme == "http"
         assert mirrors[0].registry == "mirror.internal:5000"
+
+    def test_custom_mirror_prefix_can_select_a_different_path_on_same_host(self):
+        raw = json.dumps(
+            [
+                {"id": "hub-a", "upstream": "dockerhub", "registry": "proxy.example.com", "prefix": "docker"},
+                {"id": "hub-b", "upstream": "dockerhub", "registry": "proxy.example.com", "prefix": "hub"},
+            ]
+        )
+        with patch.object(settings, "IMAGE_SEARCH_MIRRORS", raw):
+            mirrors = get_mirrors()
+        assert [(mirror.id, mirror.prefix) for mirror in mirrors] == [
+            ("hub-a", "docker"),
+            ("hub-b", "hub"),
+        ]
+
+    def test_gh_proxy_locations_include_prefix_in_image_reference(self):
+        with patch.object(settings, "IMAGE_SEARCH_MIRRORS", ""):
+            locations = build_locations(resolve_reference("nginx"))
+        by_id = {location.id: location for location in locations}
+        assert by_id["gh-proxy"].prefix == "docker"
+        assert by_id["gh-proxy"].image_ref("library/nginx", "latest") == (
+            "gh-proxy.org/docker/library/nginx:latest"
+        )
+        assert by_id["gh-proxy-v4"].image_ref("library/nginx", "latest") == (
+            "v4.gh-proxy.org/docker/library/nginx:latest"
+        )
+
+    async def test_check_manifest_uses_mirror_path_prefix(self):
+        endpoint = RegistryEndpoint(
+            id="gh-proxy",
+            name="gh-proxy",
+            kind="mirror",
+            registry="gh-proxy.org",
+            probe_host="gh-proxy.org",
+            upstream="dockerhub",
+            prefix="docker",
+        )
+        mocked = AsyncMock(
+            return_value=registry.HttpResult(
+                status=200,
+                headers={"Docker-Content-Digest": "sha256:ok"},
+                body=b"",
+            )
+        )
+        with patch.object(registry, "_request_with_auth", new=mocked):
+            result = await check_manifest(object(), endpoint, "library/nginx", "latest", 2.0)
+        assert result.available is True
+        assert mocked.await_args.args[3] == (
+            "https://gh-proxy.org/v2/docker/library/nginx/manifests/latest"
+        )
+        assert mocked.await_args.kwargs["path"] == "docker/library/nginx"
+
+    async def test_fetch_tags_keeps_path_prefix_in_pagination_links(self):
+        endpoint = RegistryEndpoint(
+            id="gh-proxy",
+            name="gh-proxy",
+            kind="mirror",
+            registry="gh-proxy.org",
+            probe_host="gh-proxy.org",
+            upstream="dockerhub",
+            prefix="docker",
+        )
+        mocked = AsyncMock(
+            side_effect=[
+                registry.HttpResult(
+                    status=200,
+                    headers={"Link": '</v2/library/nginx/tags/list?last=a&n=1000>; rel="next"'},
+                    body=json.dumps({"tags": ["latest", "a"]}).encode(),
+                ),
+                registry.HttpResult(
+                    status=200,
+                    headers={},
+                    body=json.dumps({"tags": ["b"]}).encode(),
+                ),
+            ]
+        )
+        with patch.object(registry, "_request_with_auth", new=mocked):
+            tags, truncated = await fetch_tags(
+                object(), endpoint, "library/nginx", 2.0, page_size=1000
+            )
+        assert tags == ["latest", "a", "b"]
+        assert truncated is False
+        assert mocked.await_args_list[0].args[3] == (
+            "https://gh-proxy.org/v2/docker/library/nginx/tags/list"
+        )
+        assert mocked.await_args_list[1].args[3] == (
+            "https://gh-proxy.org/v2/docker/library/nginx/tags/list?last=a&n=1000"
+        )
+        assert mocked.await_args_list[1].kwargs["path"] == "docker/library/nginx"
 
     def test_none_disables_mirrors(self):
         with patch.object(settings, "IMAGE_SEARCH_MIRRORS", "none"):
