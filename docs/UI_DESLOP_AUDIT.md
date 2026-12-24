@@ -7,7 +7,7 @@
 - **实时入口**：`frontend/package.json` → `src/main.tsx` → `src/App.tsx` → `CommandBar`、`TaskLedger` / `TaskInspector` / `TaskFormDialog` / `ModelDownloadForm`、`ModelsPage`、`ImagesPage` / `ImageSearchPanel`；样式只检查被引用的 `src/artifacts.css` 规则。
 - **跳过**：`node_modules`、`dist`、`.tmp-build`、`tests`、历史原型 / 设计稿、`.codegraph` 与旧 `ModelSearchDialog` 等非实时入口。
 - **设计系统上下文**：现有 MirrorX 蓝灰品牌色、亮 / 暗主题 token、shadcn 组件约定、`frontend/public/icon.svg`。不更换框架、不改业务逻辑、保留可访问名称与键盘操作。
-- **检查方式**：源码逐项对照 catalog；浅色页面（任务台账、模型热榜 / 搜索、镜像搜索 / Registry / 本地包、新建任务弹窗）实际截图目检；暗色主题于容器重启后复核。无第三方依赖，未安装新包。
+- **检查方式**：源码逐项对照 catalog；浅色页面（任务台账、模型热榜 / 搜索、镜像搜索 / Registry / 本地包、新建任务弹窗）与暗色页面（任务台账、模型热榜 / 搜索、镜像搜索 / Registry）实际截图目检。无第三方依赖，未安装新包。
 
 ## 发现与已应用的最小修复
 
@@ -20,7 +20,7 @@
 | 3 | `S6` 通用 sparkles 代替语义图标 | `src/components/ModelsPage.tsx:19,658,1107` | 点赞数用 `SparklesIcon`、热榜标题用 `SparklesIcon`、搜索头部有静态绿点 + “仅用于发现与预填下载” | sparkles 与“点赞”无关，易被读成 AI 功能；静态绿点无状态含义；标题重复 tab 名 | 点赞改为 `ThumbsUpIcon`；热榜标题去掉图标；删除搜索页重复的 `discovery-head` 静态点与说明 |
 | 4 | `S1` 对中文使用 `uppercase` / 装饰性字母间距 | `src/components/ImageSearchPanel.tsx:946` | “已选镜像”加 `uppercase tracking-wide` | 对汉字没有大写效果，是模板复制残留 | 改为普通 `text-[11px] text-muted-foreground` |
 | 5 | `S4` 无效 `backdrop-blur` | `src/components/CommandBar.tsx:82` | 顶栏在独立 flex 布局上方（内容在自身滚动容器内），仍套 `bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90` | 没有内容会从 header 下方滚过，模糊是无效 GPU 开销，且半透明让文字略发灰 | 改为实底色 `bg-background`，保留 sticky/border |
-| 6 | `S2` / `S7` 防御式说明与实现细节 | `src/components/ModelDownloadForm.tsx:392`、`src/components/ImageSearchPanel.tsx:1120,1124,600,1186`、`src/components/ModelsPage.tsx:615,633-635,668` | 下载表单重复列出“不会覆盖已有非受管目录 / 不写入任务参数、数据库、日志或清单”；导出说明重复 “tar + sidecar”；空态/加载文案反复推演网络、限流、“不会自动发起在线请求” | 防御性长句增加阅读负担；用户只需知道下一步和限制 | 下载提示压成一句（“只写入模型库根目录下的一级新目录，不覆盖已有目录；Token 不保存。”）；导出说明压成“可选架构；不选则导出全部。”并去掉重复 Badge；加载/空态/搜索引导只留直接文案；错误提示改为“离线包存储目录未配置，暂不能导出。” |
+| 6 | `S2` / `S7` / `C3` 防御式说明与实现细节 | `src/components/ModelDownloadForm.tsx:392`、`src/components/ImageSearchPanel.tsx:1120,1124,600,1186,886-892`、`src/components/ModelsPage.tsx:615,633-635,668` | 下载表单重复列出“不会覆盖已有非受管目录 / 不写入任务参数、数据库、日志或清单”；导出说明重复 “tar + sidecar”；镜像空态三行说明搜索来源、无需翻页、后续步骤；空态/加载文案反复推演网络、限流、“不会自动发起在线请求” | 防御性长句增加阅读负担；用户只需知道下一步和限制 | 下载提示压成一句（“只写入模型库根目录下的一级新目录，不覆盖已有目录；Token 不保存。”）；导出说明压成“可选架构；不选则导出全部。”并去掉重复 Badge；镜像空态压成“搜索镜像 / 输入镜像名或组织名，例如 nginx、pytorch。”；加载/空态/搜索引导只留直接文案；错误提示改为“离线包存储目录未配置，暂不能导出。” |
 | 7 | `S2` 标题下功能清单式副标题 | `src/components/ModelsPage.tsx:565`、`src/components/ImagesPage.tsx:249` | 标题“模型 / 镜像”下方各有一行功能清单式 `page-sub` | 副标题只是把 tab 与功能再列一遍；tab 已经承担导航定向 | 删除两处 `page-sub` 及无引用样式 `.page-sub`；删除无引用静态点样式 `.discovery-meta .dot` |
 
 ## 同轮用户明确的界面一致性修正
@@ -43,5 +43,5 @@
 - `frontend: npm run typecheck` → 通过（exit 0）。
 - `frontend: node scripts/verify-org-icons.mjs` → 47 个组织图标、245 个别名全部通过。
 - `frontend: npx playwright test`（临时 3100 config，避免干扰 3000 容器）→ **61 passed / 9 skipped**；9 条为已随镜像搜索入口迁移退役的旧弹窗内搜索用例（与上一轮一致，无新增跳过）。
-- `frontend: npm run build` → 通过（vite build 产物 index-HvvhaD2S.js / index-DZhnBUlq.css）。
-- 后端未改业务代码；容器重启后在 `http://127.0.0.1:3000` 复核最终提交、亮 / 暗主题与组织图标。
+- `frontend: npm run build` → 通过（vite build）。
+- 后端未改业务代码；`http://127.0.0.1:3000` 容器内已复核亮 / 暗主题、所有页签顶栏均为「新任务」、热榜中 `zai-org`、`ZhipuAI` 使用 `/orgs/zai.svg`、`Tencent-Hunyuan` 使用 `/orgs/hunyuan.svg`，页面无运行时错误。

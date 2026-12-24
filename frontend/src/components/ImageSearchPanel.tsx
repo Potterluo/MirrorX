@@ -883,14 +883,9 @@ export function ImageSearchPanel({
             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-10 text-center">
               <PackageIcon className="size-8 text-muted-foreground/60" />
               <div className="mt-2 text-sm font-medium">
-                {hideSearchBar ? '从顶部搜索框开始检索镜像' : '搜索公共镜像目录'}
+                {hideSearchBar ? '搜索镜像' : '搜索公共镜像目录'}
               </div>
-              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-                {externalQuery !== undefined
-                  ? `${hideSearchBar ? '顶部' : '上方'}搜索框支持 Docker Hub、Quay、GHCR 与已配置的镜像搜索来源；输入镜像或组织名后会自动搜索，结果加载后可按来源标签切换查看，无需翻页。`
-                  : '输入镜像或组织名并回车，一次搜索所有已启用来源；结果加载后可按来源标签切换查看，无需翻页。'}
-                {`找到镜像后即可选择标签、检测镜像源可用性${exportAvailable ? '，并带入同步任务或导出离线镜像包。' : '并带入同步任务。'}`}
-              </p>
+              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">输入镜像名或组织名，例如 nginx、pytorch。</p>
               {!hideSearchBar ? (
                 <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                   {QUICK_QUERIES.map((quick) => (
