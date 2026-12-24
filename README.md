@@ -107,7 +107,7 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `IMAGE_SEARCH_PUBLIC_SOURCES` | `true` | 是否包含内置公网来源（Docker Hub / Quay / GHCR / 渡渡鸟）。内网可设 `false`，仅使用配置的代理搜索与自定义 Registry |
 | `IMAGE_SEARCH_TLS_VERIFY` | `true` | 是否校验镜像搜索的 HTTPS 证书。内网 TLS 拦截/自签环境优先安装企业根证书并设置 `SSL_CERT_FILE`；仅在无法信任证书时设为 `false`（不影响 skopeo 同步 TLS 设置） |
 | `IMAGE_SEARCH_TIMEOUT` | `8` | 单次搜索 / 标签分页 / 镜像源探测请求的超时（秒，各源并发；标签页由前端允许最长 90 秒） |
-| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表（不含轩辕下载镜像源，但搜索源保留轩辕镜像搜索；包含 gh-proxy.org 主站/v4/v6/CDN 的 `/docker` 路径前缀代理）；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`=`http`/`https`，同时控制 `/v1/search` 代理搜索协议；路径前缀代理可设 `prefix`，如 `"docker"`；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启代理搜索） |
+| `IMAGE_SEARCH_MIRRORS` | 空 | 空=内置公共代理站列表（不含轩辕下载镜像源，但搜索源保留轩辕镜像搜索；包含 gh-proxy.org 主站/v4/v6/CDN 的 `/docker` 路径前缀代理，默认 `auto_select=false` 仅手动选用）；`none`=关闭代理站探测及代理搜索；或 JSON 数组覆盖（`id`、`name`、`upstream`、`registry`，可选 `scheme`=`http`/`https`，同时控制 `/v1/search` 代理搜索协议；路径前缀代理可设 `prefix`，如 `"docker"`；可选 `auto_select` 默认 `true`，设为 `false` 后不允许自动选择、仅可手动选用；Docker Hub 镜像站可用 `search`、`search_registry`、`search_name` 开启代理搜索） |
 | `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
@@ -134,9 +134,11 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 因此未加入默认镜像源；账号有可用额度时可通过 `IMAGE_SEARCH_MIRRORS` 自行显式加入。
 带路径前缀的代理（例如 `gh-proxy.org/docker/nginx:latest`）在自定义配置中使用 `"prefix": "docker"`，
 生成的拉取引用为 `gh-proxy.org/docker/library/nginx:latest`；可用性探测和标签请求也会自动带上该前缀。
+四个 gh-proxy 默认源标记为 `"auto_select": false`（可用性列表显示「手动」），
+自动选择源不会选它们；自动选择仅考虑 `auto_select != false` 且 manifest 校验通过的可用源，按延迟选择最快的安全源。
 
 未实现搜索接口的代理站仍可用于**镜像源可用性探测**：选中镜像和标签后，MirrorX 并发发起 manifest
-HEAD 探测，展示官方源与已配置代理站的可用性和延迟。内置代理站列表会随公共站点变化而调整；
+GET 探测并校验响应是有效的 JSON manifest/index（HTTP 200 但返回 HTML 的代理会被标记为检测失败，不会自动选中），展示官方源与已配置代理站的可用性和延迟。内置代理站列表会随公共站点变化而调整；
 代理站由服务端环境变量配置（不接受 API 传入任意地址，避免 SSRF），可通过 `IMAGE_SEARCH_MIRRORS`
 覆盖为自己的稳定代理站并可选开启代理搜索，例如：
 

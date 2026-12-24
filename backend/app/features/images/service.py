@@ -97,6 +97,7 @@ def get_sources() -> ImageSearchSourcesResponse:
             registry=mirror.registry,
             scheme=mirror.scheme,
             prefix=mirror.prefix,
+            auto_select=mirror.auto_select,
             description=mirror.description,
         )
         for mirror in get_mirrors()
@@ -403,6 +404,7 @@ async def check_image_availability(reference: str, tag: str | None = None) -> Im
                 image=location.image_ref(resolved.path, tag_value),
                 latency_ms=latency_ms,
                 digest=outcome.digest,
+                auto_select=location.auto_select,
                 error=outcome.error,
             )
 

@@ -123,6 +123,7 @@ class RegistryEndpoint:
     scheme: str = "https"
     tls_verify: bool = True
     prefix: str = ""
+    auto_select: bool = True
     description: str = ""
 
     @property
@@ -315,6 +316,7 @@ def _mirror_endpoint(mirror: MirrorSpec) -> RegistryEndpoint:
         scheme=mirror.scheme,
         tls_verify=settings.IMAGE_SEARCH_TLS_VERIFY,
         prefix=mirror.prefix,
+        auto_select=mirror.auto_select,
         description=mirror.description,
     )
 
@@ -650,6 +652,28 @@ class ManifestCheck:
     error: Optional[str] = None
 
 
+def _is_valid_manifest_body(body: bytes) -> bool:
+    """Return whether a manifest response is a JSON manifest / image index.
+
+    Some proxies answer successful HTTP requests with an HTML block/challenge
+    page (``invalid character '<'`` in skopeo). Availability must not mark such
+    a source as usable; only a JSON manifest or index is accepted.
+    """
+    if not body or len(body) > 16 * 1024 * 1024:
+        return False
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    return (
+        isinstance(payload.get("manifests"), list)
+        or isinstance(payload.get("layers"), list)
+        or isinstance(payload.get("fsLayers"), list)
+    )
+
+
 async def check_manifest(
     session: aiohttp.ClientSession,
     endpoint: RegistryEndpoint,
@@ -657,7 +681,11 @@ async def check_manifest(
     tag: str,
     timeout: float,
 ) -> ManifestCheck:
-    """Check whether ``tag`` exists on one registry location via manifest HEAD."""
+    """Check that ``tag`` resolves to a valid JSON manifest on one location.
+
+    Uses GET (not HEAD) and validates the response body, so HTML/error pages
+    returned with HTTP 200 by a broken proxy are never reported as available.
+    """
     api_path = endpoint.repo_path(path)
     url = f"{endpoint.base_url}/v2/{api_path}/manifests/{tag}"
     headers = {"Accept": MANIFEST_ACCEPT}
@@ -666,21 +694,11 @@ async def check_manifest(
             result = await _request_with_auth(
                 session,
                 endpoint,
-                "HEAD",
+                "GET",
                 url,
                 path=api_path,
                 headers=headers,
             )
-            if result.status == 405:
-                # Some proxies reject HEAD; fall back to a manifest GET.
-                result = await _request_with_auth(
-                    session,
-                    endpoint,
-                    "GET",
-                    url,
-                    path=api_path,
-                    headers=headers,
-                )
     except RegistryAccessError as exc:
         return ManifestCheck(
             available=False if exc.unavailable else None,
@@ -693,6 +711,16 @@ async def check_manifest(
         return ManifestCheck(available=None, status="error", error=f"网络错误：{_short_error(exc)}")
 
     if 200 <= result.status < 300:
+        if not _is_valid_manifest_body(result.body):
+            content_type = _header(result.headers, "Content-Type") or "unknown"
+            return ManifestCheck(
+                available=None,
+                status="error",
+                error=(
+                    "镜像源返回了无效的 manifest 响应（不是有效的 JSON，"
+                    f"Content-Type: {content_type}）"
+                ),
+            )
         return ManifestCheck(
             available=True,
             status="available",

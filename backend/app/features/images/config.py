@@ -53,6 +53,7 @@ DEFAULT_MIRRORS: tuple[dict, ...] = (
         "upstream": "dockerhub",
         "registry": "gh-proxy.org",
         "prefix": "docker",
+        "auto_select": False,
         "description": "Docker Hub 代理（gh-proxy.org/docker 路径前缀，支持标签列表与拉取）",
     },
     {
@@ -61,6 +62,7 @@ DEFAULT_MIRRORS: tuple[dict, ...] = (
         "upstream": "dockerhub",
         "registry": "v4.gh-proxy.org",
         "prefix": "docker",
+        "auto_select": False,
         "description": "Docker Hub 代理（gh-proxy.org IPv4 入口，/docker 路径前缀）",
     },
     {
@@ -69,6 +71,7 @@ DEFAULT_MIRRORS: tuple[dict, ...] = (
         "upstream": "dockerhub",
         "registry": "v6.gh-proxy.org",
         "prefix": "docker",
+        "auto_select": False,
         "description": "Docker Hub 代理（gh-proxy.org IPv6 入口，/docker 路径前缀）",
     },
     {
@@ -77,6 +80,7 @@ DEFAULT_MIRRORS: tuple[dict, ...] = (
         "upstream": "dockerhub",
         "registry": "cdn.gh-proxy.org",
         "prefix": "docker",
+        "auto_select": False,
         "description": "Docker Hub 代理（gh-proxy.org CDN 入口，/docker 路径前缀）",
     },
     {
@@ -118,6 +122,7 @@ class MirrorSpec:
     registry: str
     scheme: str = "https"
     prefix: str = ""
+    auto_select: bool = True
     description: str = ""
     search: bool = False
     search_registry: str = ""
@@ -265,6 +270,7 @@ def get_mirrors() -> list[MirrorSpec]:
                 registry=registry,
                 scheme=_clean_scheme(item.get("scheme")),
                 prefix=prefix,
+                auto_select=item.get("auto_select") is not False,
                 description=str(item.get("description") or "").strip()[:240],
                 search=search_enabled,
                 search_registry=search_registry if search_enabled else "",

@@ -30,6 +30,7 @@ class ImageMirrorInfo(BaseModel):
     registry: str = Field(description="Mirror registry host (without scheme)")
     scheme: str = "https"
     prefix: str = Field("", description="Optional repository path prefix for path-prefix proxies, e.g. 'docker'")
+    auto_select: bool = Field(True, description="Whether automatic source selection may choose this mirror")
     description: str = ""
 
 
@@ -125,6 +126,7 @@ class ImageAvailabilitySource(BaseModel):
     image: str = Field(description="Full pull reference including tag on this candidate")
     latency_ms: Optional[int] = None
     digest: Optional[str] = None
+    auto_select: bool = Field(True, description="Whether the Web UI may auto-select this source; false requires manual choice")
     error: Optional[str] = None
 
 

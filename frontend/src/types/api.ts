@@ -222,6 +222,7 @@ export interface ImageMirrorInfo {
   registry: string;
   scheme: string;
   prefix?: string;
+  auto_select?: boolean;
   description: string;
 }
 
@@ -299,6 +300,7 @@ export interface ImageAvailabilitySource {
   image: string;
   latency_ms: number | null;
   digest: string | null;
+  auto_select?: boolean;
   error: string | null;
 }
 

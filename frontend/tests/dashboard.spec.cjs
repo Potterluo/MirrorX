@@ -1349,6 +1349,32 @@ test.describe("MirrorX Dashboard", () => {
     await expect(page.locator('[data-image-ref="docker.io/library/nginx"]')).toBeVisible();
   });
 
+  test("auto-select skips manual-only mirrors and still allows choosing them manually", async ({ page }) => {
+    const manualAvailability = {
+      ...IMAGE_AVAILABILITY,
+      results: IMAGE_AVAILABILITY.results.map((row) =>
+        row.id === "docker-1ms" ? { ...row, auto_select: false } : row,
+      ),
+    };
+    await mockApi(page, { imageAvailability: manualAvailability });
+    await page.goto("/");
+    await openImageSearch(page);
+    await page.getByLabel("搜索镜像仓库").fill("nginx");
+    await page.getByLabel("搜索镜像仓库").press("Enter");
+    await page.locator('[data-image-ref="docker.io/library/nginx"]').click();
+    await page.getByRole("button", { name: "检测镜像源", exact: true }).click();
+
+    const manualRow = page.locator('[data-availability-id="docker-1ms"]');
+    await expect(manualRow).toContainText("手动");
+    await expect(page.locator('[data-availability-id="docker.io"]')).toContainText("已选用");
+    await expect(manualRow).not.toContainText("已选用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:latest");
+
+    await manualRow.getByRole("button", { name: "选用此源" }).click();
+    await expect(manualRow).toContainText("已选用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.1ms.run/library/nginx:latest");
+  });
+
   test("new-task search tab hides failed providers and filters sources locally without pagination", async ({ page }) => {
     const availabilityForTag = (url) => {
       const requestedTag = url.searchParams.get("tag") || "latest";

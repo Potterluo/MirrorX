@@ -91,6 +91,11 @@ function AvailabilityRow({
         <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
           {row.kind === 'upstream' ? '上游' : '镜像站'}
         </Badge>
+        {row.auto_select === false ? (
+          <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
+            手动
+          </Badge>
+        ) : null}
         <Badge variant={badge.variant} className="h-4 shrink-0 px-1.5 text-[10px]">
           {badge.label}
         </Badge>
@@ -405,7 +410,7 @@ export function ImageSearchPanel({ onPick }: { onPick: (image: string) => void }
         onSuccess: (data) => {
           if (checkRequestRef.current !== requestId) return;
           const best = data.results
-            .filter((row) => row.available === true)
+            .filter((row) => row.available === true && row.auto_select !== false)
             .sort(
               (left, right) =>
                 (left.latency_ms ?? UNKNOWN_LATENCY) -

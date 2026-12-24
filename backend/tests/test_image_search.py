@@ -130,6 +130,8 @@ class TestMirrorConfig:
             assert by_id[mirror_id].upstream == "dockerhub"
             assert by_id[mirror_id].registry == host
             assert by_id[mirror_id].prefix == "docker"
+            assert by_id[mirror_id].auto_select is False
+        assert by_id["docker-1ms"].auto_select is True
 
     def test_custom_mirror_json(self):
         raw = json.dumps(
@@ -158,6 +160,7 @@ class TestMirrorConfig:
             ("hub-a", "docker"),
             ("hub-b", "hub"),
         ]
+        assert all(mirror.auto_select for mirror in mirrors)
 
     def test_gh_proxy_locations_include_prefix_in_image_reference(self):
         with patch.object(settings, "IMAGE_SEARCH_MIRRORS", ""):
@@ -184,8 +187,11 @@ class TestMirrorConfig:
         mocked = AsyncMock(
             return_value=registry.HttpResult(
                 status=200,
-                headers={"Docker-Content-Digest": "sha256:ok"},
-                body=b"",
+                headers={
+                    "Docker-Content-Digest": "sha256:ok",
+                    "Content-Type": "application/vnd.oci.image.manifest.v1+json",
+                },
+                body=b'{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{},"layers":[]}',
             )
         )
         with patch.object(registry, "_request_with_auth", new=mocked):
@@ -194,6 +200,7 @@ class TestMirrorConfig:
         assert mocked.await_args.args[3] == (
             "https://gh-proxy.org/v2/docker/library/nginx/manifests/latest"
         )
+        assert mocked.await_args.args[2] == "GET"
         assert mocked.await_args.kwargs["path"] == "docker/library/nginx"
 
     async def test_fetch_tags_keeps_path_prefix_in_pagination_links(self):
@@ -778,15 +785,35 @@ async def local_registry():
                 headers={"Link": '</v2/_catalog?n=2&page=2>; rel="next"'},
             )
         if path == "team/app/manifests/latest":
-            if request.method == "HEAD":
-                return web.Response(status=200, headers={"Docker-Content-Digest": "sha256:abc"})
-            return web.json_response({})
+            return web.json_response(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "config": {},
+                    "layers": [],
+                },
+                headers={"Docker-Content-Digest": "sha256:abc"},
+            )
+        if path == "team/html/manifests/latest":
+            return web.Response(
+                text="<html><body>blocked by proxy challenge</body></html>",
+                content_type="text/html",
+                status=200,
+            )
         if path == "team/app/manifests/missing":
             return web.json_response({"errors": [{"code": "MANIFEST_UNKNOWN"}]}, status=404)
         if path == "team/nohead/manifests/latest":
             if request.method == "HEAD":
                 return web.Response(status=405)
-            return web.Response(status=200, headers={"Docker-Content-Digest": "sha256:get"})
+            return web.json_response(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "config": {},
+                    "layers": [],
+                },
+                headers={"Docker-Content-Digest": "sha256:get"},
+            )
         return web.json_response({"errors": [{"code": "NAME_UNKNOWN"}]}, status=404)
 
     app.router.add_get("/token", token)
@@ -851,10 +878,13 @@ class TestRegistryV2:
         async with aiohttp.ClientSession() as session:
             ok = await check_manifest(session, endpoint, "team/app", "latest", 3.0)
             missing = await check_manifest(session, endpoint, "team/app", "missing", 3.0)
+            html = await check_manifest(session, endpoint, "team/html", "latest", 3.0)
             fallback = await check_manifest(session, endpoint, "team/nohead", "latest", 3.0)
         assert ok == ManifestCheck(available=True, status="available", digest="sha256:abc")
         assert missing.available is False and missing.status == "unavailable"
         assert "不存在" in (missing.error or "")
+        assert html.available is None and html.status == "error"
+        assert "无效" in (html.error or "")
         assert fallback.available is True and fallback.digest == "sha256:get"
 
     async def test_check_manifest_timeout_is_unknown_not_unavailable(self):
@@ -1193,6 +1223,11 @@ class TestImageSearchAPI:
         ids = [item["id"] for item in data["results"]]
         assert ids == ["docker.io", *names]
         assert all(item["available"] is True for item in data["results"])
+        by_id = {item["id"]: item for item in data["results"]}
+        assert by_id["docker.io"]["auto_select"] is True
+        assert by_id["docker-1ms"]["auto_select"] is True
+        assert by_id["gh-proxy"]["auto_select"] is False
+        assert by_id["gh-proxy-v4"]["auto_select"] is False
         direct_call = fake.await_args_list[0].args
         assert direct_call[1].probe_host == "registry-1.docker.io"
         assert direct_call[2] == "library/nginx"

@@ -399,7 +399,7 @@ flowchart TB
 | `controller.py` | `/api/images/sources`、`/search`、`/tags`、`/availability` 只读接口 |
 | `service.py` | 并发聚合各搜索源、按来源隔离失败、跨来源按规范引用去重（`dedupe=false` 时保留各来源原始结果供前端标签筛选）、标签排序与兜底、并发 manifest 可用性探测 |
 | `providers.py` | Docker Hub / Quay / GHCR 公共目录与 GitHub 包搜索解析、1ms/轩辕 `/v1/search` 代理搜索、渡渡鸟（docker.aityp.com）缓存索引、自定义 Registry v2 `_catalog` 搜索（缓存 60 s）；标签分页拉取（上限 3000） |
-| `registry.py` | 镜像引用规范化、路径前缀镜像源（`prefix`，如在镜像引用/标签/manifest 请求中加上 `docker/`）、Bearer/Basic 认证、`/tags/list` 同源 Link 分页、manifest HEAD、`/_catalog` 分页等 Registry v2 HTTP 封装 |
+| `registry.py` | 镜像引用规范化、路径前缀镜像源（`prefix`，如在镜像引用/标签/manifest 请求中加上 `docker/`）、Bearer/Basic 认证、`/tags/list` 同源 Link 分页、manifest GET + JSON 校验（拒绝 HTML/错误页）、`/_catalog` 分页等 Registry v2 HTTP 封装 |
 | `config.py` | 仅由环境变量提供的代理镜像站（可选开启 `/v1/search` 代理搜索）与额外 Registry 配置（拒绝从请求参数接受任意探测地址） |
 
 搜索只读：不会创建、入队或修改同步任务；前端选中镜像仅预填任务表单。搜索来源包括官方目录、实现
@@ -1143,7 +1143,7 @@ sequenceDiagram
 | `GET /api/images/sources` | 当前启用的搜索来源与代理镜像站列表；`IMAGE_SEARCH_ENABLED=false` 时返回 `enabled=false` |
 | `GET /api/images/search?q=...&source=...&page=1&page_size=12&dedupe=true` | 并发查询所选来源。`source` 省略或为 `all` 时查询全部；也可传逗号分隔的来源 id。每来源独立分页，结果按名次交错；`dedupe` 默认 `true` 按规范引用去重（保留 provider 顺序中的首个代表），`dedupe=false` 时不做跨来源去重。某来源失败写入 `sources[].status="error"`，不回滚其它来源。Web 端不使用后端分页与来源下拉：只发一次 `page=1&page_size=50&dedupe=false` 查询全部来源，结果区显示「全部来源」（默认选中、前端对引用去重）和实际有结果的来源标签，点击标签只在内存中筛选该来源的原始结果，不再请求后端；不展示来源失败信息或底层技术错误，全部来源失败/请求失败时显示通用空态与重试 |
 | `GET /api/images/tags?reference=...&source=...` | 分页拉取仓库全部标签（上限 3000，`latest` 优先、自然版本倒序）；仅当超过安全上限时 `truncated=true`。不指定 `source` 时 Docker Hub 优先用其标签 API，其它情况在官方源与镜像站间并发兜底 |
-| `GET /api/images/availability?reference=...&tag=...` | 对官方源与当前 upstream 下的所有已配置代理站并发执行 manifest HEAD（405 时回退 GET）。`available=true/false/null` 区分存在、明确不可用、检测失败（超时/5xx），`latency_ms` 仅供排序参考 |
+| `GET /api/images/availability?reference=...&tag=...` | 对官方源与当前 upstream 下的所有已配置代理站并发执行 manifest GET 并校验响应为有效 JSON manifest/index；HTTP 200 但返回 HTML/非 JSON 的代理标记为 `available=null, status="error"`，不会被自动选中。`available=true/false/null` 区分存在、明确不可用、检测失败；`auto_select=false` 表示仅手动选用（gh-proxy 默认源），`latency_ms` 仅供排序参考 |
 
 内置搜索来源：
 
@@ -1156,7 +1156,7 @@ sequenceDiagram
 
 标签完整性：Docker Hub 标签 API 以每页 100 条并发分页（并发 6）拉完；Registry v2 `/tags/list` 跟随同源 `Link` 分页；两者共享 3000 条安全上限。前端用可滚动、可筛选的标签列表展示全部已加载标签，并保留手动输入框。Skopeo 没有镜像搜索命令，只有针对已知仓库的 `skopeo list-tags`（仓库同步发现已使用）；镜像搜索的标签列表直接走 HTTP API，不依赖本机 skopeo。
 
-代理站通过 `IMAGE_SEARCH_MIRRORS` 配置：空值使用内置公共代理站列表（默认下载/探测列表不含轩辕，仅保留其默认搜索源；包含 gh-proxy.org 主站/v4/v6/CDN 的 `/docker` 路径前缀代理），`none` 关闭探测及代理搜索，JSON 数组完全覆盖。对 Docker Hub 镜像站可选 `search`、`search_registry`、`search_name` 开启代理搜索；`scheme` 可为 `http`/`https`，同时用于镜像站 Registry API 与该镜像站的 `/v1/search` 代理搜索；`prefix` 用于路径前缀代理（镜像引用、`/v2/.../tags/list` 与 `/v2/.../manifests/...` 都会使用 `prefix/` + 仓库路径，例如 `gh-proxy.org/docker/library/nginx:latest`）。`docker.1panel.top` 实测匿名请求返回上游 Docker Hub 429，不列入默认源。探测只访问 `docker.io`、`quay.io`、`ghcr.io`、已配置 Registry 与已配置镜像站，URL 不接受客户端传入，避免 SSRF。`IMAGE_SEARCH_TIMEOUT` 默认 8 秒，作用于单次请求/单页/单候选探测；搜索来源、探测候选与标签分页均并发执行。镜像源别名（如 `docker.1ms.run/library/nginx`）会被规范化回上游引用，再映射到同一 upstream 的候选列表。
+代理站通过 `IMAGE_SEARCH_MIRRORS` 配置：空值使用内置公共代理站列表（默认下载/探测列表不含轩辕，仅保留其默认搜索源；包含 gh-proxy.org 主站/v4/v6/CDN 的 `/docker` 路径前缀代理，且四个 gh-proxy 默认 `auto_select=false`），`none` 关闭探测及代理搜索，JSON 数组完全覆盖。对 Docker Hub 镜像站可选 `search`、`search_registry`、`search_name` 开启代理搜索；`scheme` 可为 `http`/`https`，同时用于镜像站 Registry API 与该镜像站的 `/v1/search` 代理搜索；`prefix` 用于路径前缀代理（镜像引用、`/v2/.../tags/list` 与 `/v2/.../manifests/...` 都会使用 `prefix/` + 仓库路径，例如 `gh-proxy.org/docker/library/nginx:latest`）；`auto_select` 默认 `true`，设为 `false` 时 Web 端自动选择会跳过该源、但保留手动「选用此源」。`docker.1panel.top` 实测匿名请求返回上游 Docker Hub 429，不列入默认源。探测只访问 `docker.io`、`quay.io`、`ghcr.io`、已配置 Registry 与已配置镜像站，URL 不接受客户端传入，避免 SSRF。`IMAGE_SEARCH_TIMEOUT` 默认 8 秒，作用于单次请求/单页/单候选探测；搜索来源、探测候选与标签分页均并发执行。镜像源别名（如 `docker.1ms.run/library/nginx`）会被规范化回上游引用，再映射到同一 upstream 的候选列表。
 
 内网部署：
 
