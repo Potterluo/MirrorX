@@ -169,6 +169,18 @@ export function ModelDownloadForm({
   useEffect(() => {
     if (!autoFocus) return;
     const timer = window.setTimeout(() => {
+      // A fast user (or automated fill) may already be typing in another field.
+      // Never move focus away from an editable control that took focus first.
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
       repoInputRef.current?.focus({ preventScroll: true });
     }, 30);
     return () => window.clearTimeout(timer);

@@ -27,6 +27,7 @@
 
 - **顶栏主按钮统一**：`src/App.tsx` 始终只传 `onCreate` 打开新建任务弹窗，不再按页签切换“下载模型 / 导出离线包 / 新任务”；`CommandBar` 默认主按钮为“新任务”，所有页面打开同一个弹窗（单个任务 / 批量导入 / 模型下载）。`ModelsPage` 的卡片内下载按钮仍保留；`ImagesPage` 的导出仍在镜像搜索选中面板内。测试断言：见 `frontend/tests/artifacts.spec.cjs`。
 - **组织图标默认统一**：`src/lib/orgIcons.ts` 把 `ZhipuAI`、`zai-org`、`Z.ai`、`GLM`、`ChatGLM`、`THUDM` 等统一映射到新 `public/orgs/zai.svg`（与本地 GLM 家族同一个 Z.ai glyph）；`Tencent-Hunyuan` / `TencentHunyuan` / `Hy` 等混元作者统一映射到 `public/orgs/hunyuan.svg`；移除旧的 `zhipu.svg` / `chatglm.svg`，同步 `SOURCES.md` 与 `scripts/verify-org-icons.mjs`。`node scripts/verify-org-icons.mjs` → 47 图标、245 别名、980 次别名回查通过。
+- **顺手修掉的真实交互竞态**：`ModelDownloadForm` 打开后 30ms 的仓库输入框自动聚焦可能抢走用户已移到“访问令牌”等输入框的焦点，导致输入内容落进仓库 ID（回归测试偶发复现）。现在自动聚焦前检查 `document.activeElement`，若焦点已在 INPUT / TEXTAREA / SELECT / contentEditable 上则不再抢占；相关用例连续重复 3 次通过。
 
 ## Checked & Exempted（有意保留）
 
