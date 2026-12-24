@@ -267,7 +267,7 @@ async function mockApi(
   const imageSearchQueries = [];
   const availabilityQueries = [];
 
-  await page.route("http://localhost:3000/api/**", async (route) => {
+  await page.route(/^https?:\/\/localhost:\d+\/api\//, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -33,10 +33,41 @@ class SyncTask(Base):
     repo_scope = Column(String(20), nullable=True)  # image (all tags) / namespace (all repos under it)
     tag_filter = Column(String(200), nullable=True)  # optional regex on tags
     parent_id = Column(Integer, nullable=True, index=True)  # child tasks of a repo-sync task
+    # Unified artifact task metadata. Existing image sync tasks keep the
+    # default kind so old rows and old clients behave exactly as before.
+    kind = Column(String(32), nullable=False, default="image_sync", server_default="image_sync", index=True)
+    spec_json = Column(Text, nullable=True)
+    phase = Column(String(32), nullable=True)
+    progress_current = Column(Integer, nullable=False, default=0, server_default="0")
+    progress_total = Column(Integer, nullable=False, default=0, server_default="0")
+    progress_unit = Column(String(16), nullable=True)
+    speed_bps = Column(Float, nullable=True)
+    eta_seconds = Column(Integer, nullable=True)
+    result_json = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, default=_utcnow)
     updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
 
     logs = relationship("SyncLog", back_populates="task", cascade="all, delete-orphan")
+
+    @property
+    def spec(self) -> dict:
+        import json
+        try:
+            value = json.loads(self.spec_json or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    @property
+    def result(self) -> dict | None:
+        import json
+        if not self.result_json:
+            return None
+        try:
+            value = json.loads(self.result_json)
+            return value if isinstance(value, dict) else None
+        except (TypeError, ValueError):
+            return None
 
 
 class SyncLog(Base):

@@ -77,6 +77,14 @@ export interface SyncTask {
   children_stats?: ChildrenStats | null;
   /** Only present on running tasks whose inspect probe succeeded. */
   sync_progress?: SyncProgress | null;
+  kind?: string;
+  phase?: string | null;
+  progress_current?: number;
+  progress_total?: number;
+  progress_unit?: string | null;
+  speed_bps?: number | null;
+  eta_seconds?: number | null;
+  result?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
@@ -129,6 +137,7 @@ export interface ListTasksParams {
   last_status?: string;
   task_type?: string;
   parent_id?: number;
+  kind?: string;
 }
 
 /** UI-side filter state (pre-mapping to ListTasksParams). */
@@ -332,4 +341,215 @@ export class ApiError extends Error {
     this.status = status;
     this.body = body;
   }
+}
+// ── Artifact domains (models / images) ────────────────────────
+
+export type Provider = 'huggingface' | 'modelscope';
+
+export interface ModelManifestSummary {
+  provider: Provider;
+  repo_id: string;
+  revision: string;
+  commit: string | null;
+  generated_at: string | null;
+  source: string | null;
+  file_count: number | null;
+  total_bytes: number | null;
+  manifest_file: string;
+  allow_patterns?: string[];
+  ignore_patterns?: string[];
+}
+
+export interface IntegrityCounts {
+  expected_files: number;
+  local_files: number;
+  verified: number;
+  missing: number;
+  extra: number;
+  modified: number;
+  size_mismatch: number;
+  unreadable: number;
+}
+
+export interface ModelLastCheck {
+  status: 'consistent' | 'upstream_changed' | 'mismatch';
+  checked_at: string;
+  upstream_commit?: string | null;
+  commit_changed?: boolean;
+  manifest_commit?: string | null;
+  counts: IntegrityCounts;
+  issues?: { path: string; type: string; expected_size?: number; actual_size?: number; expected_hash?: string; actual_hash?: string }[];
+  expected_bytes?: number;
+  local_bytes?: number;
+}
+
+export type ModelIntegrityStatusKey = 'unbound' | 'pending' | 'verifying' | 'consistent' | 'upstream_changed' | 'mismatch';
+
+export interface ModelItem {
+  id: string;
+  name: string;
+  root: string;
+  root_id?: string;
+  root_label?: string;
+  path: string;
+  kind: string;
+  kind_label: string;
+  family: string;
+  formats: string[];
+  capabilities: string[];
+  size_bytes: number;
+  size_bucket?: string;
+  file_count: number;
+  modified_at: string;
+  metadata: Record<string, string | number>;
+  top_dirs?: string[];
+  manifest: ModelManifestSummary | null;
+  last_check: ModelLastCheck | null;
+  bound: boolean;
+  status: ModelIntegrityStatusKey;
+}
+
+export interface ModelFile {
+  path: string;
+  size: number;
+  kind: string;
+}
+
+export interface ModelDetail extends ModelItem {
+  files: ModelFile[];
+  files_truncated: boolean;
+}
+
+export interface ModelListResponse {
+  items: ModelItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  facets: { families: string[]; formats: string[]; kinds: string[]; statuses: string[] };
+  stats: { models: number; size_bytes: number; bound: number; status_counts: Record<string, number> };
+  root: { available: boolean; path: string; read_only: boolean };
+}
+
+export interface ModelIntegrityStatus {
+  model_id: string;
+  bound: boolean;
+  manifest: ModelManifestSummary | null;
+  last_check: ModelLastCheck | null;
+  active_task: { id: number; status: string; progress_current?: number; progress_total?: number } | null;
+}
+
+export interface ModelDownloadPayload {
+  provider: Provider;
+  repo_id: string;
+  revision?: string | null;
+  dir_name?: string | null;
+  token?: string | null;
+  allow_patterns?: string[];
+  ignore_patterns?: string[];
+}
+
+export interface ModelBindPayload {
+  provider: Provider;
+  repo_id: string;
+  revision?: string | null;
+  token?: string | null;
+  allow_patterns?: string[];
+  ignore_patterns?: string[];
+}
+
+export interface DiscoveryModel {
+  id: string;
+  provider: Provider;
+  provider_label: string;
+  author: string;
+  name: string;
+  url: string;
+  downloads: number | null;
+  likes: number | null;
+  stars?: number | null;
+  trending_score?: number | null;
+  task: string | null;
+  task_label: string;
+  tags: string[];
+  gated: boolean;
+  description: string;
+  updated_at: string | null;
+}
+
+export interface DiscoveryLeaderboardResponse {
+  provider: Provider;
+  items: DiscoveryModel[];
+  limit?: number;
+  cached?: boolean;
+  stale?: boolean;
+  fetched_at?: string;
+  notice?: string;
+  source?: { endpoint?: string; fallback_used?: boolean };
+}
+
+export interface DiscoverySearchResponse {
+  query: string;
+  provider: string;
+  sort: string;
+  limit: number;
+  items: DiscoveryModel[];
+  errors: { provider: string; message: string }[];
+  sources: { provider?: string; cached?: boolean; stale?: boolean; count?: number; endpoint?: string }[];
+  fetched_at: string;
+  cached?: boolean;
+  stale?: boolean;
+  notice?: string;
+}
+
+export type ImageBundleState = 'exporting' | 'exported' | 'failed';
+
+export interface ImageBundle {
+  id: number;
+  bundle_name: string;
+  source_ref: string;
+  manifest_digest: string | null;
+  platforms: string[];
+  size_bytes: number;
+  state: ImageBundleState;
+  oci_path: string | null;
+  export_path: string | null;
+  sidecar_path: string | null;
+  tar_sha256: string | null;
+  blobs: number;
+  task_id: number | null;
+  error: string | null;
+  created_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ImageBundleListResponse {
+  items: ImageBundle[];
+  total: number;
+  store_enabled: boolean;
+  store_path: string;
+}
+
+export interface RegistryInfo {
+  id: string;
+  label: string;
+  online: boolean;
+  count: number;
+}
+
+export interface RegistryImage {
+  id: string;
+  registry: string;
+  repository: string;
+  tag: string;
+  digest: string;
+  platforms: string[];
+  size_bytes: number;
+  updated_at: string;
+}
+
+export interface RegistryImageListResponse {
+  items: RegistryImage[];
+  total: number;
+  registry: string;
 }

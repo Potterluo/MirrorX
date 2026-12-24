@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MirrorX · 镜像与模型统一摆渡平台原型</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#/tasks" aria-label="MirrorX 原型首页">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+            <rect width="32" height="32" rx="9" fill="#5B8CFF" />
+            <path d="M9 12.5h11.2l-3-3M23 19.5H11.8l3 3" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M20.2 9.5v6M11.8 22.5v-6" stroke="#fff" stroke-width="1.7" stroke-linecap="round" opacity=".8" />
+          </svg>
+        </span>
+        <span class="brand-name">MirrorX</span>
+      </a>
+
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-btn" data-nav="tasks" type="button">摆渡任务</button>
+        <button class="nav-btn" data-nav="images" type="button">镜像</button>
+        <button class="nav-btn" data-nav="models" type="button">模型</button>
+      </nav>
+
+      <label class="search-wrap">
+        <span class="search-icon" id="search-icon" aria-hidden="true"></span>
+        <input id="global-search" type="search" autocomplete="off" spellcheck="false" aria-label="搜索当前视图" />
+        <kbd>⌘K</kbd>
+      </label>
+
+      <div class="top-actions">
+        <span class="version mono">v1.2-prototype</span>
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换主题" title="切换主题"></button>
+        <button class="btn btn-primary" id="primary-action" type="button"></button>
+      </div>
+    </header>
+
+    <main id="view" class="view" aria-live="polite"></main>
+    <div id="overlay"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

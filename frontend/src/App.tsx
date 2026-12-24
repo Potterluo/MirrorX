@@ -9,6 +9,8 @@ import { StatsLine } from '@/components/StatsLine';
 import { TaskFormDialog } from '@/components/TaskFormDialog';
 import { TaskInspector } from '@/components/TaskInspector';
 import { TaskLedger, type LedgerTab } from '@/components/TaskLedger';
+import { ModelsPage } from '@/components/ModelsPage';
+import { ImagesPage } from '@/components/ImagesPage';
 import {
   useBatchCancel,
   useBatchDelete,
@@ -25,6 +27,20 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useImageSources } from '@/hooks/useImageSearch';
 import type { BatchActionResponse, SyncTask, TaskFilters } from '@/types';
 
+type AppPage = 'tasks' | 'images' | 'models';
+type ModelTab = 'library' | 'discover';
+type ImageTab = 'local' | 'registry';
+
+function readRoute(): { page: AppPage; modelTab: ModelTab; imageTab: ImageTab } {
+  const parts = window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const page = (['tasks', 'images', 'models'].includes(parts[0]) ? parts[0] : 'tasks') as AppPage;
+  return {
+    page,
+    modelTab: page === 'models' && parts[1] === 'discover' ? 'discover' : 'library',
+    imageTab: page === 'images' && parts[1] === 'registry' ? 'registry' : 'local',
+  };
+}
+
 export default function App() {
   // 看板娘偏好（页脚按钮 / Shift+L 切换；沿用历史 storage key 保留旧偏好）
   const [petOn, setPetOn] = useState(() => localStorage.getItem('mirrorx-live2d') !== '0');
@@ -35,6 +51,14 @@ export default function App() {
       return next;
     });
   }, []);
+  const initialRoute = readRoute();
+  const [appPage, setAppPage] = useState<AppPage>(initialRoute.page);
+  const [modelTab, setModelTab] = useState<ModelTab>(initialRoute.modelTab);
+  const [imageTab, setImageTab] = useState<ImageTab>(initialRoute.imageTab);
+  const [modelSearch, setModelSearch] = useState('');
+  const [imageSearch, setImageSearch] = useState('');
+  const [downloadTick, setDownloadTick] = useState(0);
+  const [exportTick, setExportTick] = useState(0);
   const [filters, setFilters] = useState<TaskFilters>({
     search: '',
     result: '',
@@ -263,6 +287,7 @@ export default function App() {
         return;
       }
       if (createOpen || editTask) return;
+      if (appPage !== 'tasks') return;
       if (e.key === 'Escape' && pinned && !inOverlay) {
         e.preventDefault();
         closeDrawer();
@@ -294,7 +319,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [moveSelection, createOpen, editTask, pinned, closeDrawer, togglePet]);
+  }, [moveSelection, createOpen, editTask, pinned, closeDrawer, togglePet, appPage]);
 
   function handleRowClick(id: number) {
     setSelectedTaskId(id);
@@ -449,6 +474,53 @@ export default function App() {
     handleFilterChange({ ...filters, parentId: String(id) });
   }
 
+  useEffect(() => {
+    const onHashChange = () => {
+      const route = readRoute();
+      setAppPage(route.page);
+      setModelTab(route.modelTab);
+      setImageTab(route.imageTab);
+      setModelSearch('');
+      setImageSearch('');
+      setPinned(false);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigate = (nextPage: AppPage, nextTab = '') => {
+    const hash = nextPage === 'tasks' ? '#/tasks' : `#/${nextPage}${nextTab ? `/${nextTab}` : ''}`;
+    if (window.location.hash === hash) {
+      setAppPage(nextPage);
+      if (nextPage === 'models') setModelTab(nextTab === 'discover' ? 'discover' : 'library');
+      if (nextPage === 'images') setImageTab(nextTab === 'registry' ? 'registry' : 'local');
+    } else {
+      window.location.hash = hash;
+    }
+  };
+
+  const activeSearch = appPage === 'tasks' ? filters.search : appPage === 'models' ? modelSearch : imageSearch;
+  const handleSearchChange = (value: string) => {
+    if (appPage === 'tasks') handleFilterChange({ ...filters, search: value });
+    else if (appPage === 'models') setModelSearch(value);
+    else setImageSearch(value);
+  };
+  const contextPlaceholder =
+    appPage === 'tasks'
+      ? undefined
+      : appPage === 'models'
+        ? modelTab === 'discover'
+          ? '搜索 Hugging Face / ModelScope 模型...'
+          : '搜索模型、家族或仓库...'
+        : imageTab === 'registry'
+          ? '搜索 Registry、仓库或标签...'
+          : '搜索镜像包、镜像引用或 digest...';
+  const primaryLabel = appPage === 'tasks' ? '新任务' : appPage === 'models' ? '下载模型' : '导出离线包';
+  const handlePagePrimary = () => {
+    if (appPage === 'models') setDownloadTick((value) => value + 1);
+    else if (appPage === 'images') setExportTick((value) => value + 1);
+  };
+
   const version = healthQuery.data?.version;
   const serviceState = healthQuery.isPending ? 'loading' : healthQuery.isError ? 'error' : 'ok';
 
@@ -456,8 +528,8 @@ export default function App() {
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background">
       <CommandBar
         version={version}
-        search={filters.search}
-        onSearchChange={(search) => handleFilterChange({ ...filters, search })}
+        search={activeSearch}
+        onSearchChange={handleSearchChange}
         searchRef={searchRef}
         onCreate={() => {
           setCreateMode('single');
@@ -469,18 +541,23 @@ export default function App() {
         }}
         createDisabled={loading}
         imageSearchDisabled={!imageSearchEnabled}
+        page={appPage}
+        onNavigate={(next) => navigate(next)}
+        placeholder={contextPlaceholder}
+        {...(appPage === 'tasks' ? {} : { primaryLabel, onPrimary: handlePagePrimary, primaryDisabled: false })}
       />
 
+      {appPage === 'tasks' ? (
       <main className="mx-auto flex w-full max-w-[1600px] min-h-0 flex-1 flex-col px-3 pb-3 sm:px-5 sm:pb-4">
-        <div className="shrink-0 px-1 py-2.5 sm:py-3">
-          <StatsLine
-            stats={statsQuery.data}
-            loading={statsQuery.isLoading}
-            childrenStats={isChildrenView ? parentStats : null}
-            parentId={filters.parentId || undefined}
-            serviceState={serviceState}
-          />
-        </div>
+          <div className="shrink-0 px-1 py-2.5 sm:py-3">
+            <StatsLine
+              stats={statsQuery.data}
+              loading={statsQuery.isLoading}
+              childrenStats={isChildrenView ? parentStats : null}
+              parentId={filters.parentId || undefined}
+              serviceState={serviceState}
+            />
+          </div>
 
         <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-sm">
           <TaskLedger
@@ -534,6 +611,31 @@ export default function App() {
         />
         </div>
       </main>
+      ) : appPage === 'models' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto artifact-root">
+          <ModelsPage
+            search={modelSearch}
+            tab={modelTab}
+            onTabChange={(next) => {
+              setModelTab(next);
+              navigate('models', next === 'discover' ? 'discover' : '');
+            }}
+            openDownloadTick={downloadTick}
+          />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto artifact-root">
+          <ImagesPage
+            search={imageSearch}
+            tab={imageTab}
+            onTabChange={(next) => {
+              setImageTab(next);
+              navigate('images', next === 'registry' ? 'registry' : '');
+            }}
+            openExportTick={exportTick}
+          />
+        </div>
+      )}
 
       <TaskInspector
         task={drawerTask}

@@ -25,6 +25,7 @@ import logging
 from app.database import SessionLocal
 from app.models import SyncTask
 from app.execution import execute_sync, MAX_CONCURRENT_SYNCS
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -69,22 +70,40 @@ async def _poll_and_dispatch():
         if not queued_tasks:
             return
 
-        # Count DB 'running' tasks (includes pre_started but waiting for semaphore)
-        # This is more conservative than get_running_count() which only counts
-        # tasks that have already acquired the semaphore.
-        db_running_count = db.query(SyncTask).filter(
-            SyncTask.last_status == "running"
-        ).count()
+        # Per-kind quotas let model downloads / integrity checks run alongside
+        # image syncs without starving the original 3-slot image lane.
+        new_quotas = {
+            "model_pull": max(1, int(settings.MODEL_DOWNLOAD_CONCURRENCY or 2)),
+            "model_verify": max(1, int(settings.MODEL_VERIFY_CONCURRENCY or 1)),
+            "image_bundle_export": max(1, int(settings.IMAGE_BUNDLE_CONCURRENCY or 1)),
+        }
+        image_quota = max(1, int(settings.IMAGE_SYNC_CONCURRENCY or MAX_CONCURRENT_SYNCS))
+        running_rows = db.query(SyncTask.kind, SyncTask.last_status).filter(SyncTask.last_status == "running").all()
+        running_image = 0
+        running_new = {kind: 0 for kind in new_quotas}
+        for row_kind, _ in running_rows:
+            if row_kind in running_new:
+                running_new[row_kind] += 1
+            else:
+                running_image += 1
 
-        available = MAX_CONCURRENT_SYNCS - db_running_count
-        if available <= 0:
-            logger.debug("Queue runner: no slots available (DB running=%d, max=%d)", db_running_count, MAX_CONCURRENT_SYNCS)
+        to_start: list[SyncTask] = []
+        for task in queued_tasks:
+            kind = task.kind or "image_sync"
+            if kind in new_quotas:
+                if running_new[kind] >= new_quotas[kind]:
+                    continue
+                running_new[kind] += 1
+            else:
+                if running_image >= image_quota:
+                    continue
+                running_image += 1
+            to_start.append(task)
+        if not to_start:
             return
 
-        # Dispatch up to 'available' tasks — update DB status first
-        to_start = queued_tasks[:available]
+        # Update DB status first — prevents duplicate dispatch on overlap.
         for task in to_start:
-            # Mark as 'running' in DB before dispatch — prevents duplicate dispatch
             task.last_status = "running"
 
         db.commit()
@@ -97,13 +116,17 @@ async def _poll_and_dispatch():
                 force = is_force_full_requested(task.id)
                 logger.info("Queue runner: dispatching repo sync task %d (%s, force_full=%s)", task.id, task.source_repo, force)
                 asyncio.create_task(run_repo_sync(task.id, force_full=force))
+            elif (task.kind or "image_sync") in new_quotas:
+                from app.execution import execute_operation
+                logger.info("Queue runner: dispatching artifact task %d (kind=%s)", task.id, task.kind)
+                asyncio.create_task(execute_operation(task.id, pre_started=True))
             else:
                 logger.info("Queue runner: dispatching task %d (%s -> %s)", task.id, task.source_image, task.target_image)
                 asyncio.create_task(execute_sync(task.id, force=True, pre_started=True))
 
-        remaining = len(queued_tasks) - available
+        remaining = len(queued_tasks) - len(to_start)
         if remaining > 0:
-            logger.info("Queue runner: dispatched %d, %d still queued", available, remaining)
+            logger.info("Queue runner: dispatched %d, %d still queued", len(to_start), remaining)
         else:
             logger.info("Queue runner: dispatched %d tasks", len(to_start))
     finally:

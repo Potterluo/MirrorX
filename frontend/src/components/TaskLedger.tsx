@@ -44,7 +44,8 @@ import { fmtCompact, formatBytes, formatEta } from '@/lib/format';
 import { copyText } from '@/lib/clipboard';
 import { resolveSyncProgress } from '@/lib/syncProgress';
 import { cn } from '@/lib/utils';
-import { StatusBadge, TaskTypeBadge } from '@/components/StatusBadge';
+import { StatusBadge } from '@/components/StatusBadge';
+import { TaskKindBadge, taskProgressInfo, taskRunningLabel } from '@/components/TaskPresentation';
 import type { SyncTask } from '@/types';
 
 export type LedgerTab = 'all' | 'running' | 'failed' | 'repo' | 'scheduled';
@@ -330,7 +331,7 @@ export function TaskLedger({
         ) : (
           <div role="table" aria-label="同步任务" aria-rowcount={total} className="relative">
             <div role="rowgroup" className="hidden md:block">
-              <div role="row" className="grid h-9 grid-cols-[28px_14px_64px_64px_minmax(0,1fr)_100px_232px] items-center gap-2 border-b bg-muted/40 px-3 text-[11px] font-medium text-muted-foreground">
+              <div role="row" className="grid h-9 grid-cols-[28px_14px_64px_80px_minmax(0,1fr)_100px_232px] items-center gap-2 border-b bg-muted/40 px-3 text-[11px] font-medium text-muted-foreground">
                 <span role="columnheader" className="flex justify-center">
                   <Checkbox
                     aria-label="全选当前页任务"
@@ -356,7 +357,8 @@ export function TaskLedger({
                 const cs = task.children_stats;
                 const isRepoParent = isRepoTask && !task.parent_id;
                 const isRunning = task.last_status === 'running';
-                const progress = isRunning ? resolveSyncProgress(task.sync_progress) : undefined;
+                const artifactProgress = taskProgressInfo(task);
+                const progress = !artifactProgress && isRunning ? resolveSyncProgress(task.sync_progress) : undefined;
                 const parentTotal = isRepoParent && cs ? cs.total : 0;
                 const parentDone = isRepoParent && cs ? cs.success + cs.failed + cs.cancelled : 0;
                 const parentPercent = parentTotal > 0
@@ -365,7 +367,10 @@ export function TaskLedger({
                 const statusBadge = task.status === 'paused'
                   ? <StatusBadge status="paused" />
                   : task.last_status
-                    ? <StatusBadge status={task.last_status} />
+                    ? <StatusBadge
+                        status={task.last_status}
+                        label={task.last_status === 'running' ? taskRunningLabel(task.kind) : undefined}
+                      />
                     : <span className="text-xs text-muted-foreground">未运行</span>;
                 return (
                   <div
@@ -383,7 +388,7 @@ export function TaskLedger({
                       }
                     }}
                     className={cn(
-                      'group/row relative grid cursor-pointer grid-cols-[28px_14px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 border-b px-3 py-3 outline-none transition-colors duration-150 last:border-b-0 focus-visible:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 md:h-12 md:grid-cols-[28px_14px_64px_64px_minmax(0,1fr)_100px_232px] md:gap-2 md:py-0',
+                      'group/row relative grid cursor-pointer grid-cols-[28px_14px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 border-b px-3 py-3 outline-none transition-colors duration-150 last:border-b-0 focus-visible:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 md:h-12 md:grid-cols-[28px_14px_64px_80px_minmax(0,1fr)_100px_232px] md:gap-2 md:py-0',
                       entrance && rowIndex < 4 && 'entrance',
                       selected ? 'bg-accent/60' : 'hover:bg-accent/40',
                     )}
@@ -404,7 +409,7 @@ export function TaskLedger({
                     </span>
                     <span role="cell" className="col-start-3 font-mono text-xs text-muted-foreground tabular-nums md:col-auto">#{task.id}</span>
                     <span role="cell" className="col-start-4 justify-self-end md:col-auto md:justify-self-auto">
-                      <TaskTypeBadge taskType={task.task_type} isChild={!!task.parent_id} />
+                      <TaskKindBadge task={task} />
                     </span>
                     <span role="cell" className="col-start-3 col-end-5 min-w-0 md:col-auto md:min-w-auto">
                       <ImageRoute task={task} src={src || ''} dst={dst || ''} />
@@ -417,7 +422,14 @@ export function TaskLedger({
                         {statusBadge}
                       </span>
                       <span className="flex w-[74px] shrink-0 items-center justify-end gap-1.5 md:justify-start">
-                        {progress ? (
+                        {artifactProgress ? (
+                          <span
+                            className="min-w-0 truncate text-right font-mono text-[11px] text-info tabular-nums"
+                            title={artifactProgress.detail || artifactProgress.short}
+                          >
+                            {artifactProgress.short}
+                          </span>
+                        ) : progress ? (
                           <>
                             <span data-progress-bar={task.id} aria-hidden className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-border">
                               <span

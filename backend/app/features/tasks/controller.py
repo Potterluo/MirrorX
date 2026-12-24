@@ -131,10 +131,11 @@ def list_tasks(
     task_type: str = Query(None, description="Filter by task type"),
     search: str = Query(None, description="Search source/target image"),
     parent_id: int = Query(None, description="Filter child tasks of a repo task by its id"),
+    kind: str = Query(None, description="Filter by artifact operation kind"),
     service: TaskService = Depends(get_task_service),
 ):
     """List sync tasks with pagination and optional filtering."""
-    items, total = service.list_tasks(skip, limit, status, last_status, task_type, search, parent_id)
+    items, total = service.list_tasks(skip, limit, status, last_status, task_type, search, parent_id, kind)
     # Aggregate children progress for repo parent rows (single grouped query)
     repo_parent_ids = [t.id for t in items if t.task_type == "repo" and t.parent_id is None]
     children_map = service.repo.get_children_counts(repo_parent_ids) if repo_parent_ids else {}

@@ -17,6 +17,18 @@ import type {
   SyncTask,
   TaskCreate,
   TaskUpdate,
+  DiscoveryLeaderboardResponse,
+  DiscoverySearchResponse,
+  ImageBundle,
+  ImageBundleListResponse,
+  ModelBindPayload,
+  ModelDetail,
+  ModelDownloadPayload,
+  ModelIntegrityStatus,
+  ModelListResponse,
+  Provider,
+  RegistryImageListResponse,
+  RegistryInfo,
 } from '@/types';
 
 const BASE_URL = import.meta.env.VITE_API_URL || '/api';
@@ -264,4 +276,53 @@ export const apiClient = {
 
   // ── Health ────────────────────────────────────────────────────
   getHealth: (): Promise<HealthResponse> => request('/health'),
+
+  // ── Models ────────────────────────────────────────────────────
+  listModels: (params: {
+    q?: string; kind?: string; family?: string; format?: string; status?: string;
+    sort?: string; order?: string; page?: number; page_size?: number;
+  } = {}): Promise<ModelListResponse> => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') search.set(key, String(value));
+    });
+    const qs = search.toString();
+    return request(`/models${qs ? `?${qs}` : ''}`);
+  },
+  refreshModels: (): Promise<Record<string, unknown>> => request('/models/refresh', { method: 'POST' }),
+  getModel: (id: string): Promise<ModelDetail> => request(`/models/${encodeURIComponent(id)}`),
+  getModelIntegrity: (id: string): Promise<ModelIntegrityStatus> => request(`/models/${encodeURIComponent(id)}/integrity`),
+  downloadModel: (payload: ModelDownloadPayload): Promise<SyncTask> =>
+    request('/models/download', { method: 'POST', body: JSON.stringify(payload) }),
+  bindModelIntegrity: (id: string, payload: ModelBindPayload): Promise<ModelIntegrityStatus> =>
+    request(`/models/${encodeURIComponent(id)}/integrity/bind`, { method: 'POST', body: JSON.stringify(payload) }),
+  verifyModelIntegrity: (id: string, token?: string | null): Promise<SyncTask> =>
+    request(`/models/${encodeURIComponent(id)}/integrity/verify`, {
+      method: 'POST',
+      body: JSON.stringify(token ? { token } : {}),
+    }),
+  discoveryLeaderboard: (provider: Provider, limit = 10, refresh = false): Promise<DiscoveryLeaderboardResponse> =>
+    request(`/models/discovery/leaderboard?provider=${provider}&limit=${limit}${refresh ? '&refresh=1' : ''}`),
+  discoverySearch: (options: { q: string; provider: 'all' | Provider; sort: 'downloads' | 'likes' | 'updated'; limit?: number; refresh?: boolean }): Promise<DiscoverySearchResponse> => {
+    const params = new URLSearchParams({ q: options.q, provider: options.provider, sort: options.sort, limit: String(options.limit ?? 12) });
+    if (options.refresh) params.set('refresh', '1');
+    return request(`/models/discovery/search?${params.toString()}`);
+  },
+
+  // ── Images / bundles / registry browser ───────────────────────
+  listImageBundles: (q = ''): Promise<ImageBundleListResponse> =>
+    request(`/images/bundles${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  getImageBundle: (id: number): Promise<ImageBundle> => request(`/images/bundles/${id}`),
+  deleteImageBundle: (id: number): Promise<{ ok: boolean }> => request(`/images/bundles/${id}`, { method: 'DELETE' }),
+  exportImageBundle: (payload: { source_image: string; bundle_name?: string | null; tls_verify?: boolean }): Promise<{ task: SyncTask; bundle_name: string }> =>
+    request('/images/bundles/export', { method: 'POST', body: JSON.stringify(payload) }),
+  listRegistries: (): Promise<{ items: RegistryInfo[]; total: number }> => request('/registries'),
+  listRegistryImages: (registry: string, q = ''): Promise<RegistryImageListResponse> => {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    const qs = params.toString();
+    return request(`/registries/${encodeURIComponent(registry)}/images${qs ? `?${qs}` : ''}`);
+  },
+  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { repository: string; error: string }[]; repositories: number }> =>
+    request(`/registries/refresh${registry ? `?registry=${encodeURIComponent(registry)}` : ''}`, { method: 'POST' }),
 };

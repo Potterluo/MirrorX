@@ -12,6 +12,8 @@
 
 本文说明当前架构与关键 API 约定；早期原始需求见 [`requirements.md`](requirements.md)（历史基线）。自动化调用的唯一完整操作指南为 `/llms-full.txt`（源文件 [`../frontend/public/llms-full.txt`](../frontend/public/llms-full.txt)），精确字段以 `/openapi.json` 为准。
 
+> **统一制品平台扩展（后续迭代）**：镜像摆渡保留为现有 Registry → Registry 同步能力；新增模型库 / 在线发现 / 下载 / 完整性校验、离线镜像包**仅导出**与 Registry 浏览。详细边界、任务内核与 API 见 [`ARTIFACT_HUB_DESIGN.md`](ARTIFACT_HUB_DESIGN.md)，本文其余章节描述原有镜像同步核心设计。
+
 ---
 
 ## 目录

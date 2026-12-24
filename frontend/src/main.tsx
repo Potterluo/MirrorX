@@ -5,6 +5,7 @@ import { ThemeProvider } from 'next-themes';
 
 import App from './App';
 import './index.css';
+import './artifacts.css';
 import { Toaster } from '@/components/ui/sonner';
 
 const queryClient = new QueryClient({

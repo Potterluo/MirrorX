@@ -31,8 +31,9 @@ WORKDIR /app
 # PyPI 官方源在国内网络不稳定（SSL 中断），默认走清华镜像；需要官方源时构建时传
 # --build-arg PIP_INDEX_URL=https://pypi.org/simple 覆盖。
 COPY backend/requirements.txt .
+COPY backend/requirements-models.txt .
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-RUN pip3 install --no-cache-dir -i ${PIP_INDEX_URL} -r requirements.txt
+RUN pip3 install --no-cache-dir -i ${PIP_INDEX_URL} -r requirements.txt -r requirements-models.txt
 
 # Copy backend code
 COPY backend/app/ ./app/

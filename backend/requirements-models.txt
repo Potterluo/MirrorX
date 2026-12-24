@@ -1,0 +1,3 @@
+# Model artifact domain SDKs (included in the default full image).
+huggingface_hub>=1.0,<2.0
+modelscope>=1.37,<2.0

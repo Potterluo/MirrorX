@@ -18,6 +18,16 @@ from app.schemas import TaskCreate, TaskUpdate, TaskStatus
 logger = logging.getLogger(__name__)
 
 
+def _drop_model_token(task_id: int) -> None:
+    """Forget a one-time model token when a queued task will never execute."""
+    try:
+        from app.features.models.tokens import pop
+
+        pop(task_id)
+    except Exception:
+        logger.debug("No model token to release for task %d", task_id)
+
+
 class TaskService:
     """Business logic layer for sync tasks."""
 
@@ -151,9 +161,10 @@ class TaskService:
         task_type: Optional[str] = None,
         search: Optional[str] = None,
         parent_id: Optional[int] = None,
+        kind: Optional[str] = None,
     ) -> Tuple[List[SyncTask], int]:
         """List tasks with pagination."""
-        return self.repo.list(skip, limit, status, last_status, task_type, search, parent_id)
+        return self.repo.list(skip, limit, status, last_status, task_type, search, parent_id, kind)
 
     def get_stats(self) -> dict:
         """Get global task statistics."""
@@ -208,6 +219,7 @@ class TaskService:
             self._cancel_children(task_id)
 
         if task.last_status == "queued":
+            _drop_model_token(task_id)
             task.last_status = "cancelled"
             self.db.commit()
             logger.info("Task %d was queued, cancelled before delete", task_id)
@@ -275,6 +287,7 @@ class TaskService:
         # A task queued for execution must not start after being paused:
         # clear the queued marker so the queue runner skips it.
         if task.last_status == "queued":
+            _drop_model_token(task_id)
             task.last_status = ""
             self.db.commit()
             logger.info("Task %d was queued, cleared queue marker after pause", task_id)
@@ -382,6 +395,7 @@ class TaskService:
             raise TaskNotFoundError(task_id)
 
         if task.last_status == "queued":
+            _drop_model_token(task_id)
             task.last_status = "cancelled"
             self.db.commit()
             logger.info("Task %d cancelled while queued", task_id)

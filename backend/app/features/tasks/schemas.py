@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, field_validator
 
 # ── Enums ──────────────────────────────────────────────────────
 
@@ -146,6 +146,29 @@ class TaskResponse(BaseModel):
     parent_id: Optional[int] = None
     children_stats: Optional[ChildrenStats] = None
     sync_progress: Optional[SyncProgress] = None
+    kind: str = "image_sync"
+    phase: Optional[str] = None
+    progress_current: int = 0
+    progress_total: int = 0
+    progress_unit: Optional[str] = None
+    speed_bps: Optional[float] = None
+    eta_seconds: Optional[int] = None
+    result: Optional[dict] = None
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _kind_default(cls, value):
+        return value or "image_sync"
+
+    @field_validator("progress_current", "progress_total", mode="before")
+    @classmethod
+    def _progress_default(cls, value):
+        return int(value or 0)
+
+    @field_validator("result", mode="before")
+    @classmethod
+    def _result_default(cls, value):
+        return value if isinstance(value, dict) else None
     created_at: datetime
     updated_at: datetime
 
@@ -243,8 +266,6 @@ class PaginatedTasks(BaseModel):
     total: int
     skip: int
     limit: int
-
-
 class ConcurrencyStats(BaseModel):
     max_concurrent: int
     currently_running: int

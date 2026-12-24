@@ -30,7 +30,15 @@ import { copyText } from '@/lib/clipboard';
 import { fmtCompact, fmtDuration, formatBytes, formatEta } from '@/lib/format';
 import { resolveSyncProgress, type EffectiveSyncProgress } from '@/lib/syncProgress';
 import { cn } from '@/lib/utils';
-import { StatusBadge, TaskTypeBadge } from '@/components/StatusBadge';
+import { StatusBadge } from '@/components/StatusBadge';
+import {
+  TaskKindBadge,
+  isArtifactTask,
+  taskDisplayPhase,
+  taskKindLabel,
+  taskProgressInfo,
+  taskRunningLabel,
+} from '@/components/TaskPresentation';
 import type { SyncLog, SyncProgress, SyncTask } from '@/types';
 
 const BASE_URL = import.meta.env.VITE_API_URL || '/api';
@@ -440,6 +448,7 @@ export function TaskInspector({
   const name = task ? (task.source_repo || task.source_image || '').split('/').pop() || `任务 #${task.id}` : '';
   const src = task ? (task.source_repo || task.source_image || '—') : '';
   const dst = task ? (task.target_repo || task.target_image || '—') : '';
+  const progressInfo = task ? taskProgressInfo(task) : null;
   const confirmBusy = confirmation ? isBusy(`${confirmation.type}-${confirmation.task.id}`) : false;
 
   return (
@@ -465,7 +474,14 @@ export function TaskInspector({
           <>
             <div className="border-b px-4 pb-3 pt-4">
               <div className="flex items-center gap-2 text-sm font-semibold">
-                {task.status === 'paused' ? <StatusBadge status="paused" /> : task.last_status ? <StatusBadge status={task.last_status} /> : null}
+                {task.status === 'paused' ? (
+                  <StatusBadge status="paused" />
+                ) : task.last_status ? (
+                  <StatusBadge
+                    status={task.last_status}
+                    label={task.last_status === 'running' ? taskRunningLabel(task.kind) : undefined}
+                  />
+                ) : null}
                 <span className="font-mono tabular-nums">#{task.id}</span>
                 <span className="truncate">· {name}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1">
@@ -483,7 +499,7 @@ export function TaskInspector({
                       <XIcon />
                     </Button>
                   )}
-                  <TaskTypeBadge taskType={task.task_type} isChild={!!task.parent_id} variant="tag" />
+                  <TaskKindBadge task={task} variant="tag" />
                 </span>
               </div>
               <div className="mt-2 flex items-start gap-1.5 rounded-md bg-muted/50 px-2.5 py-2 font-mono text-[11px] leading-5 text-muted-foreground">
@@ -495,6 +511,21 @@ export function TaskInspector({
                   <CopyIcon />
                 </Button>
               </div>
+              {progressInfo && (
+                <div
+                  className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]"
+                  title={progressInfo.detail || progressInfo.short}
+                >
+                  <span className="font-mono font-medium text-info tabular-nums">
+                    {progressInfo.short}
+                  </span>
+                  {progressInfo.detail && (
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {progressInfo.detail}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="border-b px-4 py-3">
@@ -590,34 +621,61 @@ function MetaRows({ task }: { task: SyncTask }) {
   }, [schedule]);
 
   const children = task.children_stats;
+  const artifactTask = isArtifactTask(task);
+  const kindLabel = taskKindLabel(task.kind);
+  const phaseLabel = taskDisplayPhase(task);
+  const progressInfo = taskProgressInfo(task);
+  const scheduleValue = schedule ? (cronDesc ? `${schedule} · ${cronDesc}` : schedule) : '—';
 
   return (
     <div className="grid grid-cols-[64px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2">
-      <MetaRow k="调度" mono={!!schedule} v={schedule ? (cronDesc ? `${schedule} · ${cronDesc}` : schedule) : '—'} />
-      <MetaRow k="标签过滤" mono={!!task.tag_filter} v={task.tag_filter || '—'} />
-      <MetaRow k="TLS" dim v={`源 ${task.src_tls_verify ? '校验' : '跳过'} · 目标 ${task.dest_tls_verify ? '校验' : '跳过'}`} />
-      <MetaRow
-        k="子任务"
-        mono={!!children}
-        v={task.task_type === 'repo' && !task.parent_id ? children ? `${children.total} 个 · ${children.success} 成功 / ${children.failed} 失败` : '—' : '—'}
-      />
-      {task.sync_progress && (
+      {artifactTask ? (
         <>
-          <MetaRow
-            k="层数/大小"
-            mono
-            v={`${task.sync_progress.layers_done}/${task.sync_progress.layers_total} 层 · ${formatBytes(task.sync_progress.size_bytes)}`}
-          />
-          {task.sync_progress.architectures.length > 0 && (
+          <MetaRow k="类型" v={kindLabel} />
+          {phaseLabel && <MetaRow k="阶段" v={phaseLabel} dim={!progressInfo} />}
+          {progressInfo && (
             <MetaRow
-              k="架构"
-              dim
-              v={task.sync_progress.architectures.map((arch) => arch.replace(/^linux\//, '')).join(' · ')}
+              k="进度"
+              mono
+              v={
+                progressInfo.detail && progressInfo.detail !== progressInfo.short
+                  ? `${progressInfo.short} · ${progressInfo.detail}`
+                  : progressInfo.short
+              }
             />
           )}
+          {schedule && <MetaRow k="调度" mono v={scheduleValue} />}
+          <MetaRow k="本次开始" mono v={fmtCompact(task.last_run_time)} />
+        </>
+      ) : (
+        <>
+          <MetaRow k="调度" mono={!!schedule} v={scheduleValue} />
+          <MetaRow k="标签过滤" mono={!!task.tag_filter} v={task.tag_filter || '—'} />
+          <MetaRow k="TLS" dim v={`源 ${task.src_tls_verify ? '校验' : '跳过'} · 目标 ${task.dest_tls_verify ? '校验' : '跳过'}`} />
+          <MetaRow
+            k="子任务"
+            mono={!!children}
+            v={task.task_type === 'repo' && !task.parent_id ? children ? `${children.total} 个 · ${children.success} 成功 / ${children.failed} 失败` : '—' : '—'}
+          />
+          {task.sync_progress && (
+            <>
+              <MetaRow
+                k="层数/大小"
+                mono
+                v={`${task.sync_progress.layers_done}/${task.sync_progress.layers_total} 层 · ${formatBytes(task.sync_progress.size_bytes)}`}
+              />
+              {task.sync_progress.architectures.length > 0 && (
+                <MetaRow
+                  k="架构"
+                  dim
+                  v={task.sync_progress.architectures.map((arch) => arch.replace(/^linux\//, '')).join(' · ')}
+                />
+              )}
+            </>
+          )}
+          <MetaRow k="本次开始" mono v={fmtCompact(task.last_run_time)} />
         </>
       )}
-      <MetaRow k="本次开始" mono v={fmtCompact(task.last_run_time)} />
     </div>
   );
 }

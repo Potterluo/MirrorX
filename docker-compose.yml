@@ -9,6 +9,8 @@ services:
       - "8080:80"
     volumes:
       - mirrorx-data:/app/data
+      # Model library (read/write for model downloads; can also bind-mount an existing host directory)
+      - mirrorx-models:/mnt/model
       # Mount skopeo auth file (create from auth.json.example)
       # Run: cp auth.json.example auth.json && edit with your credentials
       - ./auth.json:/etc/skopeo/auth.json:ro
@@ -39,6 +41,13 @@ services:
       - IMAGE_SEARCH_MIRRORS=
       # Extra searchable Registry v2 catalogs (JSON array), e.g. Harbor via /_catalog.
       - IMAGE_SEARCH_REGISTRIES=
+      # Unified artifact domains
+      - MODEL_ROOT=/mnt/model
+      - IMAGE_STORE_PATH=/app/data/image-store
+      # Optional provider endpoints / mirrors:
+      # - MODEL_HF_ENDPOINT=
+      # - MODEL_HF_FALLBACK_ENDPOINTS=
+      # - MODEL_MODELSCOPE_ENDPOINT=
       # skopeo global --debug (verbose; enable only while diagnosing)
       - SKOPEO_DEBUG=0
       # 多网卡出口：按 registry 指定 skopeo 代理（skopeo 1.14+，留空禁用）
@@ -63,3 +72,4 @@ services:
 
 volumes:
   mirrorx-data:
+  mirrorx-models:

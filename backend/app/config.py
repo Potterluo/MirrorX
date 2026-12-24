@@ -106,6 +106,23 @@ class Settings(BaseSettings):
     # Optional fields: "tls_verify" (default true), "description".
     IMAGE_SEARCH_REGISTRIES: str = ""
 
+    # Model artifact domain (models are optional until MODEL_ROOT is configured)
+    MODEL_ROOT: str = ""
+    MODEL_HF_ENDPOINT: str = ""
+    MODEL_HF_FALLBACK_ENDPOINTS: str = ""
+    MODEL_MODELSCOPE_ENDPOINT: str = ""
+    MODEL_DISCOVERY_CACHE_TTL: int = 300
+    MODEL_DISCOVERY_TIMEOUT: int = 8
+    MODEL_INTEGRITY_TIMEOUT: int = 20
+    MODEL_DOWNLOAD_CONCURRENCY: int = 2
+    MODEL_VERIFY_CONCURRENCY: int = 1
+
+    # Image domain: local OCI store for offline exports + registry browser cache
+    IMAGE_STORE_PATH: str = "data/image-store"
+    IMAGE_BUNDLE_CONCURRENCY: int = 1
+    IMAGE_SYNC_CONCURRENCY: int = 3
+    MANAGED_REGISTRIES: str = ""
+
     # Server
     HOST: str = "0.0.0.0"
     PORT: int = 8000

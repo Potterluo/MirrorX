@@ -10,6 +10,7 @@ by the queue runner when slots become available.
 
 import asyncio
 import concurrent.futures
+import json
 import logging
 import re
 import threading
@@ -103,13 +104,32 @@ def register_execution(task_id: int) -> None:
     Used by execute_sync and by the repo-sync producer, so that
     cancel_sync()/cancel_and_wait() work for both kinds of work.
     """
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
     with _state_lock:
-        _active_executions[task_id] = asyncio.current_task()
+        existing = _active_executions.get(task_id)
+        # A duplicate dispatch must never steal cancellation ownership from the
+        # execution that is already running. Keep the original task registered.
+        if existing is not None and existing is not current and not existing.done():
+            logger.warning("Task %d already has an active execution; keeping existing registration", task_id)
+            return
+        _active_executions[task_id] = current
 
 
 def unregister_execution(task_id: int) -> None:
     """Remove the execution from the registry and clear any cancel/force-full request."""
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
     with _state_lock:
+        existing = _active_executions.get(task_id)
+        # A duplicate caller returning early must not unregister (or clear the
+        # cancel flags of) the real running execution.
+        if existing is not None and current is not None and existing is not current:
+            return
         _active_executions.pop(task_id, None)
         _cancel_requests.discard(task_id)
         _force_full_requests.discard(task_id)
@@ -325,7 +345,7 @@ async def _execute_locked(task_id: int, on_output=None, force: bool = False, pre
                 logger.warning("Task %d is already running, skipping duplicate dispatch", task_id)
                 # If pre_started, revert DB status from 'running' back to 'failed'
                 # to prevent the task from being stuck forever
-                if pre_started:
+                if pre_started and get_active_task(task_id) is asyncio.current_task():
                     _revert_pre_started(task_id)
                 return  # return inside semaphore — slot is released correctly
             started_at = datetime.now(timezone.utc)
@@ -561,3 +581,180 @@ async def _send_webhook(task: SyncTask, log: SyncLog) -> None:
                     logger.warning("Webhook returned %d for task %d", resp.status, task.id)
     except Exception as exc:
         logger.error("Failed to send webhook for task %d: %s", task.id, exc)
+# ── Generic artifact operations ─────────────────────────────────
+
+
+class OperationContext:
+    """Small, testable bridge between an artifact handler and execution state.
+
+    Handlers may be async or delegate blocking work to a thread/subprocess.
+    They use this context for logs, progress and short DB writes; all final
+    state, logs, webhooks and cancellation persistence stay in execution.py.
+    """
+
+    def __init__(self, task_id: int):
+        self.task_id = task_id
+        self.SessionLocal = SessionLocal
+        self._lines: list[str] = []
+
+    def emit(self, line: object) -> None:
+        text = str(line).rstrip()
+        if not text:
+            return
+        self._lines.append(text)
+        with _stream_lock:
+            buf = _stream_buffers.get(self.task_id)
+            if buf is not None:
+                buf.append(text)
+
+    @property
+    def lines(self) -> list[str]:
+        return self._lines
+
+    def update_task(self, **fields) -> None:
+        db = self.SessionLocal()
+        try:
+            task = db.get(SyncTask, self.task_id)
+            if not task:
+                return
+            for key, value in fields.items():
+                if hasattr(task, key):
+                    setattr(task, key, value)
+            db.commit()
+        except Exception:
+            logger.exception("Failed to update operation progress for task %d", self.task_id)
+        finally:
+            db.close()
+
+    def session(self):
+        return self.SessionLocal()
+
+
+async def _dispatch_operation(task: SyncTask, ctx: OperationContext) -> dict:
+    kind = (task.kind or "image_sync").strip()
+    if kind == "model_pull":
+        from app.features.models.operations import run_model_pull
+        return await run_model_pull(task, ctx)
+    if kind == "model_verify":
+        from app.features.models.operations import run_model_verify
+        return await run_model_verify(task, ctx)
+    if kind == "image_bundle_export":
+        from app.features.images.bundle_operations import run_image_bundle_export
+        return await run_image_bundle_export(task, ctx)
+    raise RuntimeError(f"未知的制品任务类型：{kind}")
+
+
+async def execute_operation(task_id: int, pre_started: bool = False, force: bool = True) -> None:
+    """Execute a non-skopeo artifact task (model pull/verify, bundle export)."""
+    ownership = {"acquired": False}
+    register_execution(task_id)
+    try:
+        try:
+            await _execute_operation_locked(task_id, pre_started=pre_started, force=force, ownership=ownership)
+        except asyncio.CancelledError:
+            cancelled = _is_cancel_requested(task_id)
+            status = "cancelled" if cancelled else "failed"
+            error = "Task cancelled by user" if cancelled else "Task cancelled (service shutdown)"
+            _persist_task_state(task_id, status, error)
+            raise
+    finally:
+        unregister_execution(task_id)
+        # Only the invocation that actually acquired this task may consume its
+        # one-time token. A duplicate dispatch returning early must not pop the
+        # token while the real worker is still using it.
+        if ownership["acquired"]:
+            try:
+                from app.features.models.tokens import pop as pop_token
+                pop_token(task_id)
+            except Exception:
+                pass
+
+
+async def _execute_operation_locked(
+    task_id: int,
+    *,
+    pre_started: bool,
+    force: bool,
+    ownership: dict | None = None,
+) -> None:
+    with _running_tasks_lock:
+        if task_id in _running_tasks:
+            if pre_started and get_active_task(task_id) is asyncio.current_task():
+                _revert_pre_started(task_id)
+            return
+        started_at = datetime.now(timezone.utc)
+        _running_tasks[task_id] = started_at
+    if ownership is not None:
+        ownership["acquired"] = True
+
+    db = SessionLocal()
+    ctx: OperationContext | None = None
+    try:
+        task = db.get(SyncTask, task_id)
+        if not task:
+            if pre_started:
+                _revert_pre_started(task_id)
+            return
+        if not force and task.status != "active":
+            if pre_started:
+                _revert_pre_started(task_id)
+            return
+        task.last_run_time = started_at
+        if not pre_started:
+            task.last_status = "running"
+        task.phase = "starting"
+        task.progress_current = 0
+        task.progress_total = 0
+        task.progress_unit = None
+        task.speed_bps = 0
+        task.eta_seconds = None
+        db.commit()
+        running_log = SyncLog(task_id=task_id, started_at=started_at, status="running")
+        db.add(running_log)
+        db.commit()
+        create_stream_buffer(task_id)
+        ctx = OperationContext(task_id)
+        kind = (task.kind or "image_sync").strip()
+        ctx.emit(f"[mirrorx] 开始任务 #{task.id} · {kind}")
+
+        result = await _dispatch_operation(task, ctx)
+        success = bool(result.get("success"))
+        error = str(result.get("error") or "")[:2000]
+        result_data = result.get("result")
+
+        db.refresh(task)
+        finished_at = datetime.now(timezone.utc)
+        task.last_run_time = started_at
+        task.last_status = "success" if success else "failed"
+        task.phase = "completed" if success else "failed"
+        task.speed_bps = 0
+        task.eta_seconds = None
+        if result_data is not None:
+            try:
+                task.result_json = json.dumps(result_data, ensure_ascii=False)
+            except (TypeError, ValueError):
+                task.result_json = None
+        db.commit()
+        running_log.finished_at = finished_at
+        running_log.status = "success" if success else "failed"
+        running_log.output = "\n".join(ctx.lines[-2000:])[-100000:]
+        running_log.error = "" if success else error
+        db.commit()
+        if not success:
+            ctx.emit(f"[mirrorx] 任务失败：{error[:500]}")
+        if not success and settings.WEBHOOK_URL:
+            await _send_webhook(task, running_log)
+    except asyncio.CancelledError:
+        cancelled = _is_cancel_requested(task_id)
+        status = "cancelled" if cancelled else "failed"
+        error = "Task cancelled by user" if cancelled else "Task cancelled (service shutdown)"
+        _persist_task_state(task_id, status, error)
+        raise
+    except BaseException as exc:
+        logger.exception("Unexpected error in operation task %d", task_id)
+        _persist_task_state(task_id, "failed", str(exc)[:1000])
+    finally:
+        clear_stream_buffer(task_id)
+        db.close()
+        with _running_tasks_lock:
+            _running_tasks.pop(task_id, None)

@@ -3,7 +3,8 @@
 [![CI](https://github.com/ucm-system/mirrorx/actions/workflows/ci.yml/badge.svg)](https://github.com/ucm-system/mirrorx/actions/workflows/ci.yml)
 [![Release image](https://github.com/ucm-system/mirrorx/actions/workflows/release.yml/badge.svg)](https://github.com/ucm-system/mirrorx/actions/workflows/release.yml)
 
-基于 **skopeo** 的容器镜像同步系统：把镜像在任意 registry 之间定时或手动同步，
+基于 **skopeo** 的统一制品摆渡平台：保留把镜像在任意 Registry 之间定时或手动同步的完整能力，
+并新增模型制品库、上游一致性校验、双平台模型发现与只导出的离线镜像包。
 内置 cron 调度、多任务队列、仓库级批量同步（增量对比）、SSE 实时日志与 Web 控制台。
 单容器 All-in-one 部署，发布 **linux/amd64 + linux/arm64** 双架构镜像。
 
@@ -15,6 +16,8 @@
 - **可观测**：SSE 实时日志流、最近执行历史、事件循环看门狗、`/api/ready` 暴露 skopeo 版本、失败 Webhook 通知
 - **镜像搜索**：聚合搜索 Docker Hub / Quay / GHCR、1ms / 轩辕 / 渡渡鸟镜像站及已配置的 Registry v2；一次搜索加载全部来源，结果区通过「全部来源 / 各来源」标签纯前端切换筛选，无分页；分页拉取完整标签列表（安全上限 3000），按标签并发探测官方源与代理镜像站是否已有镜像，选用可用来源后一键带入同步任务
 - **Web 控制台**：单页任务台账与抽屉式检查器（元数据、历史执行、实时终端）、仓库子任务视图、批量操作、暗/亮主题及 `j/k`、`Enter`、`Esc` 键盘导航；React 19 + TypeScript + shadcn/ui
+- **统一制品平台**：顶层「摆渡任务 / 镜像 / 模型」；保留任务台账镜像搜索与在线镜像搜索引擎，新增本地离线镜像包（**仅导出** OCI layout + tar + sidecar，不做导入/推送）与 Registry 引用浏览；模型域提供本地模型库、隐藏上游清单绑定、异步完整性校验、Hugging Face + ModelScope 热榜与搜索下载（Token 仅驻留内存）。
+- **制品任务内核**：制品任务统一进入任务队列并共享日志/取消/Webhook；模型下载、完整性校验、镜像离线导出分别受独立并发槽位限制，不会挤占原有 3 槽镜像同步通道。
 
 ## 架构
 
@@ -25,6 +28,8 @@ flowchart LR
     API --> DB[(SQLite WAL)]
     API --> Q[Queue Runner<br/>3 并发]
     Q --> S[skopeo copy<br/>子进程]
+    Q --> M[Model worker<br/>下载 / 校验]
+    Q --> X[skopeo copy --all<br/>离线镜像包导出]
     S --> SRC[(源 Registry)]
     S --> DST[(目标 Registry)]
     CRON[APScheduler] -->|仅写入 queued| DB
@@ -112,6 +117,12 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
 | `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
+| `MODEL_ROOT` | 空（禁用） | 本地模型库根目录；需可读，下载任务还需可写。生产建议挂载到 `/mnt/model` |
+| `MODEL_HF_ENDPOINT` / `MODEL_HF_FALLBACK_ENDPOINTS` / `MODEL_MODELSCOPE_ENDPOINT` | 空（官方端点） | 模型下载与在线发现的上游端点 / 镜像回退端点；`MODEL_HF_FALLBACK_ENDPOINTS=none` 可显式关闭回退 |
+| `MODEL_DOWNLOAD_CONCURRENCY` / `MODEL_VERIFY_CONCURRENCY` | `2` / `1` | 模型下载、完整性校验各自独立并发槽位 |
+| `MODEL_DISCOVERY_CACHE_TTL` / `MODEL_DISCOVERY_TIMEOUT` / `MODEL_INTEGRITY_TIMEOUT` | `300` / `8` / `20` | 发现缓存 TTL（秒）、发现与校验的上游超时（秒） |
+| `IMAGE_STORE_PATH` | `data/image-store` | 离线镜像包导出存储目录（OCI layout / exports / sidecar）；留空则禁用导出 |
+| `IMAGE_BUNDLE_CONCURRENCY` / `IMAGE_SYNC_CONCURRENCY` | `1` / `3` | 离线导出并发 / 镜像同步并发槽位（默认与原 3 并发保持一致） |
 
 完整列表见 [`backend/app/config.py`](backend/app/config.py)；网络路径调优
 （hostAliases、出口代理）见 [`docs/RELIABILITY.md`](docs/RELIABILITY.md)。
@@ -190,14 +201,17 @@ export IMAGE_SEARCH_REGISTRIES='[{"id":"harbor","name":"内网 Harbor","registry
 cd backend
 pip install -r requirements.txt -r requirements-dev.txt
 python -m uvicorn app.main:app --reload  # :8000
-python -m pytest tests/ -v               # in-memory SQLite，mock skopeo/scheduler
+python -m pytest tests/ -v               # 290 用例：in-memory SQLite，mock skopeo/scheduler/上游模型 SDK
+
+# 默认 full 镜像会安装模型 SDK；本地开发若要跑真实模型下载/校验可额外安装：
+# pip install -r requirements-models.txt
 
 # 前端（另一个终端，从仓库根目录进入；Node 20+，React 19 + Tailwind v4 + shadcn/ui）
 cd frontend
 npm ci
 npm run dev                         # :3000，/api 代理到 :8000
 npm run typecheck && npm run build  # tsc 先行，类型错误即构建失败
-npx playwright test                 # E2E：API 全 mock，无需后端
+npx playwright test                 # 67 条 E2E：上游 v4.3.7 61 条 + 制品台 6 条，API 全 mock，无需后端
 ```
 
 架构规则与敏感区域说明见 [`AGENTS.md`](AGENTS.md)；文档入口见 [`docs/README.md`](docs/README.md)。
@@ -217,4 +231,6 @@ npx playwright test                 # E2E：API 全 mock，无需后端
 - [`docs/requirements.md`](docs/requirements.md) — 历史需求基线（非当前实现规范）
 - [`frontend/public/llms.txt`](frontend/public/llms.txt) — Agent 短导航
 - [`frontend/public/llms-full.txt`](frontend/public/llms-full.txt) — 唯一完整 Agent/API 操作指南
+- [`docs/ARTIFACT_HUB_DESIGN.md`](docs/ARTIFACT_HUB_DESIGN.md) — 统一制品平台设计与边界（镜像摆渡兼容、离线镜像包仅导出、模型域）
+- [`docs/prototype/`](docs/prototype/) — 可点击视觉原型与验收截图（生产实现复用其视觉语言，不含导入/推送）
 - [`examples/`](examples/) — curl 与本地启停脚本示例

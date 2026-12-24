@@ -24,7 +24,7 @@ const STATUS_MAP: Record<string, StatusMeta> = {
   scheduled: { label: '已调度', color: 'text-info' },
 };
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const meta = STATUS_MAP[status] ?? { label: status, color: 'text-muted-foreground' };
   return (
     <span
@@ -40,7 +40,7 @@ export function StatusBadge({ status }: { status: string }) {
           meta.pulse && 'animate-status-pulse',
         )}
       />
-      {meta.label}
+      {label ?? meta.label}
     </span>
   );
 }

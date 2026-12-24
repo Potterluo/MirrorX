@@ -32,6 +32,13 @@ const API_URL = import.meta.env.VITE_API_URL || '/api';
 const BACKEND_ORIGIN = API_URL.startsWith('http') ? new URL(API_URL).origin : '';
 const backendUrl = (path: string) => `${BACKEND_ORIGIN}${path}`;
 
+const DEFAULT_SEARCH_PLACEHOLDER = '搜索源镜像、目标镜像或仓库…';
+const NAV_ITEMS = [
+  ['tasks', '摆渡任务'],
+  ['images', '镜像'],
+  ['models', '模型'],
+] as const;
+
 export function CommandBar({
   version,
   search,
@@ -41,6 +48,12 @@ export function CommandBar({
   onSearchImages,
   createDisabled,
   imageSearchDisabled,
+  page,
+  onNavigate,
+  placeholder = DEFAULT_SEARCH_PLACEHOLDER,
+  primaryLabel = '新任务',
+  onPrimary,
+  primaryDisabled,
 }: {
   version?: string;
   search: string;
@@ -50,8 +63,19 @@ export function CommandBar({
   onSearchImages?: () => void;
   createDisabled?: boolean;
   imageSearchDisabled?: boolean;
+  /** Optional artifact-hub navigation. Omit both page/onNavigate for the legacy task-only bar. */
+  page?: 'tasks' | 'images' | 'models';
+  onNavigate?: (page: 'tasks' | 'images' | 'models') => void;
+  placeholder?: string;
+  primaryLabel?: string;
+  onPrimary?: () => void;
+  primaryDisabled?: boolean;
 }) {
   const { theme, resolvedTheme, setTheme } = useTheme();
+  const activePage = page ?? 'tasks';
+  const showNavigation = page !== undefined || onNavigate !== undefined;
+  const handlePrimary = onPrimary ?? onCreate;
+  const primaryActionDisabled = onPrimary ? primaryDisabled : createDisabled;
 
   return (
     <header className="sticky top-0 z-40 shrink-0 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90">
@@ -64,6 +88,29 @@ export function CommandBar({
           </div>
         </div>
 
+        {showNavigation ? (
+          <nav
+            className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-card/60 p-0.5"
+            aria-label="主导航"
+          >
+            {NAV_ITEMS.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onNavigate?.(key)}
+                aria-current={activePage === key ? 'page' : undefined}
+                className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                  activePage === key
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        ) : null}
+
         <div className="relative order-last w-full sm:order-none sm:w-auto sm:min-w-56 sm:flex-1">
           <div className="relative mx-auto w-full max-w-[560px]">
             <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -71,7 +118,7 @@ export function CommandBar({
               ref={searchRef}
               type="text"
               aria-label="搜索镜像名"
-              placeholder="搜索源镜像、目标镜像或仓库…"
+              placeholder={placeholder}
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               className="h-9 bg-muted/50 pl-9 pr-10 shadow-none focus-visible:bg-background"
@@ -197,11 +244,11 @@ export function CommandBar({
           <Button
             size="sm"
             className="ml-1 h-9 px-3.5 font-medium sm:px-4"
-            onClick={onCreate}
-            disabled={createDisabled}
+            onClick={handlePrimary}
+            disabled={primaryActionDisabled}
           >
             <PlusIcon data-icon="inline-start" />
-            新任务
+            {primaryLabel}
           </Button>
         </div>
       </div>

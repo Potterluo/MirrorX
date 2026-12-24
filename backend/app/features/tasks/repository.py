@@ -37,6 +37,7 @@ class TaskRepository:
         task_type: Optional[str] = None,
         search: Optional[str] = None,
         parent_id: Optional[int] = None,
+        kind: Optional[str] = None,
     ) -> Tuple[List[SyncTask], int]:
         """List tasks with pagination and filtering.
 
@@ -62,6 +63,12 @@ class TaskRepository:
                 query = query.filter(SyncTask.task_type == types[0])
             else:
                 query = query.filter(SyncTask.task_type.in_(types))
+        if kind:
+            kinds = [k.strip() for k in kind.split(",") if k.strip()]
+            if len(kinds) == 1:
+                query = query.filter(SyncTask.kind == kinds[0])
+            else:
+                query = query.filter(SyncTask.kind.in_(kinds))
         if search:
             pattern = f"%{search}%"
             query = query.filter(
@@ -145,6 +152,7 @@ class TaskRepository:
             target_repo=data.target_repo,
             repo_scope=data.repo_scope or ("image" if task_type == "repo" else None),
             tag_filter=data.tag_filter,
+            kind="image_repo_sync" if task_type == "repo" else "image_sync",
         )
         self.db.add(task)
         self.db.commit()
