@@ -1,5 +1,5 @@
 /** Image artifact management: offline export bundles and read-only registry browser. */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -47,50 +47,24 @@ function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-type RegistryRepoNode = {
-  name: string;
-  path: string;
-  children: RegistryRepoNode[];
-  images: RegistryImage[];
-};
+type RegistryRepoGroup = { repository: string; images: RegistryImage[] };
 
-function buildRegistryTree(images: RegistryImage[]): RegistryRepoNode[] {
-  const roots: RegistryRepoNode[] = [];
-  const byPath = new Map<string, RegistryRepoNode>();
+function groupRegistryImages(images: RegistryImage[]): RegistryRepoGroup[] {
+  const groups = new Map<string, RegistryImage[]>();
   for (const image of images) {
-    const segments = image.repository.split('/').filter(Boolean);
-    let siblings = roots;
-    let parentPath = '';
-    let node: RegistryRepoNode | undefined;
-    for (const segment of segments) {
-      const path = parentPath ? `${parentPath}/${segment}` : segment;
-      node = byPath.get(path);
-      if (!node) {
-        node = { name: segment, path, children: [], images: [] };
-        byPath.set(path, node);
-        siblings.push(node);
-      }
-      parentPath = path;
-      siblings = node.children;
-    }
-    if (node) node.images.push(image);
+    const existing = groups.get(image.repository);
+    if (existing) existing.push(image);
+    else groups.set(image.repository, [image]);
   }
-  const sortNodes = (nodes: RegistryRepoNode[]) => {
-    nodes.sort((a, b) => a.path.localeCompare(b.path));
-    for (const node of nodes) {
-      sortNodes(node.children);
-      node.images.sort((a, b) => a.tag.localeCompare(b.tag));
-    }
-  };
-  sortNodes(roots);
-  return roots;
+  return Array.from(groups.entries())
+    .map(([repository, list]) => ({
+      repository,
+      images: [...list].sort((a, b) => a.tag.localeCompare(b.tag)),
+    }))
+    .sort((a, b) => a.repository.localeCompare(b.repository));
 }
 
-function countRegistryRepos(node: RegistryRepoNode): number {
-  return (node.images.length > 0 ? 1 : 0) + node.children.reduce((sum, child) => sum + countRegistryRepos(child), 0);
-}
-
-function RegistryTree({
+function RegistryRepoTable({
   images,
   expandedRepos,
   onToggleRepo,
@@ -98,103 +72,109 @@ function RegistryTree({
 }: {
   images: RegistryImage[];
   expandedRepos: Set<string>;
-  onToggleRepo: (path: string) => void;
+  onToggleRepo: (repository: string) => void;
   onExport: (image: RegistryImage) => void;
 }) {
-  const tree = useMemo(() => buildRegistryTree(images), [images]);
-  const [collapsedNamespaces, setCollapsedNamespaces] = useState<Set<string>>(new Set());
-  const toggleNamespace = (path: string) => {
-    setCollapsedNamespaces((current) => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  };
-
-  const renderNode = (node: RegistryRepoNode, depth: number): ReactNode => {
-    const indent = { marginLeft: depth * 16 };
-    if (node.images.length === 0) {
-      const open = !collapsedNamespaces.has(node.path);
-      return (
-        <div key={node.path} style={indent}>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => toggleNamespace(node.path)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
-          >
-            <ChevronRightIcon className={`size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground/80" />
-            <span className="font-mono text-xs font-medium text-foreground">{node.name}</span>
-            <span className="text-[10.5px] text-muted-foreground">{countRegistryRepos(node)} 个仓库</span>
-          </button>
-          {open ? <div className="space-y-0.5">{node.children.map((child) => renderNode(child, depth + 1))}</div> : null}
-        </div>
-      );
-    }
-    const open = expandedRepos.has(node.path);
-    const tags = node.images;
-    return (
-      <div key={node.path} style={indent}>
-        <button
-          type="button"
-          data-registry-repo={node.path}
-          aria-expanded={open}
-          onClick={() => onToggleRepo(node.path)}
-          className="flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-secondary/70"
-        >
-          <ChevronRightIcon className={`mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`} />
-          <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
-            <PackageIcon className="size-3.5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-mono text-[12.5px] font-medium text-foreground">{node.path}</span>
-            <span className="mt-1 flex flex-wrap items-center gap-1">
-              {tags.slice(0, 5).map((image) => (
-                <span key={image.id} className="tag-chip">{image.tag}</span>
-              ))}
-              {tags.length > 5 ? <span className="text-[10.5px] text-muted-foreground">+{tags.length - 5}</span> : null}
-              <span className="ml-1 text-[10.5px] text-muted-foreground">{tags.length} 个标签</span>
-            </span>
-          </span>
-        </button>
-        {open ? (
-          <div className="mb-1 ml-[22px] overflow-hidden rounded-lg border border-border/70 bg-background/60">
-            {tags.map((image) => (
-              <div key={image.id} data-registry-tag={image.tag} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-3 py-2 last:border-b-0">
-                <span className="tag-chip is-hot">{image.tag}</span>
-                {image.digest ? (
-                  <span className="min-w-0 truncate font-mono text-[10.5px] text-muted-foreground" title={image.digest}>
-                    {image.digest.length > 24 ? `${image.digest.slice(0, 24)}…` : image.digest}
-                  </span>
+  const groups = useMemo(() => groupRegistryImages(images), [images]);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left">
+        <thead>
+          <tr className="bg-secondary/40 text-[11px] text-muted-foreground">
+            <th className="h-9 px-3 font-medium">仓库</th>
+            <th className="h-9 px-3 font-medium">标签</th>
+            <th className="h-9 px-3 font-medium">最近更新</th>
+            <th className="h-9 px-3 text-right font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((group) => {
+            const open = expandedRepos.has(group.repository);
+            const latest = group.images
+              .map((image) => image.last_seen_at || image.updated_at || '')
+              .filter(Boolean)
+              .sort()
+              .pop();
+            return (
+              <Fragment key={group.repository}>
+                <tr
+                  data-registry-repo={group.repository}
+                  tabIndex={0}
+                  aria-expanded={open}
+                  onClick={() => onToggleRepo(group.repository)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onToggleRepo(group.repository);
+                    }
+                  }}
+                  className="cursor-pointer border-t border-border/60 outline-none transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/50"
+                >
+                  <td className="px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                        <PackageIcon className="size-3.5" />
+                      </span>
+                      <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-foreground" title={group.repository}>{group.repository}</span>
+                    </div>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11px] font-medium text-muted-foreground">{group.images.length} 个标签</span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-[11px] text-muted-foreground">{latest ? formatRelative(latest) : '—'}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      onClick={(event) => { event.stopPropagation(); onToggleRepo(group.repository); }}
+                    >
+                      <span>{open ? '收起' : '展开'}</span>
+                      <ChevronRightIcon className={`size-3.5 transition-transform ${open ? 'rotate-90' : ''}`} />
+                    </button>
+                  </td>
+                </tr>
+                {open ? (
+                  <tr className="border-t border-border/50">
+                    <td colSpan={4} className="bg-secondary/20 px-3 py-2.5">
+                      <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
+                        {group.images.map((image) => (
+                          <div key={image.id} data-registry-tag={image.tag} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-3 py-2 last:border-b-0">
+                            <span className="tag-chip is-hot">{image.tag}</span>
+                            {image.digest ? (
+                              <span className="min-w-0 truncate font-mono text-[10.5px] text-muted-foreground" title={image.digest}>
+                                {image.digest.length > 24 ? `${image.digest.slice(0, 24)}…` : image.digest}
+                              </span>
+                            ) : null}
+                            {image.platforms.length ? (
+                              <span className="inline-flex flex-wrap gap-1">
+                                {image.platforms.map((platform) => (
+                                  <span key={platform} className="platform">{platform.replace('linux/', '')}</span>
+                                ))}
+                              </span>
+                            ) : null}
+                            {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
+                            {image.last_seen_at || image.updated_at ? (
+                              <span className="text-[10.5px] text-muted-foreground">更新于 {formatRelative(image.last_seen_at || image.updated_at)}</span>
+                            ) : null}
+                            <span className="ml-auto">
+                              <Button type="button" size="xs" variant="outline" onClick={() => onExport(image)}>
+                                <DownloadIcon size={11} />导出离线包
+                              </Button>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
                 ) : null}
-                {image.platforms.length ? (
-                  <span className="inline-flex flex-wrap gap-1">
-                    {image.platforms.map((platform) => (
-                      <span key={platform} className="platform">{platform.replace('linux/', '')}</span>
-                    ))}
-                  </span>
-                ) : null}
-                {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
-                {image.last_seen_at || image.updated_at ? (
-                  <span className="text-[10.5px] text-muted-foreground">更新于 {formatRelative(image.last_seen_at || image.updated_at)}</span>
-                ) : null}
-                <span className="ml-auto">
-                  <Button type="button" size="xs" variant="outline" onClick={() => onExport(image)}>
-                    <DownloadIcon size={11} />导出离线包
-                  </Button>
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {node.children.length ? <div className="space-y-0.5">{node.children.map((child) => renderNode(child, depth + 1))}</div> : null}
-      </div>
-    );
-  };
-
-  return <div className="space-y-0.5">{tree.map((node) => renderNode(node, 0))}</div>;
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 const STATE_META: Record<string, { label: string; cls: string }> = {
@@ -590,10 +570,10 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
                       <span>{new Set(registryImages.map((image) => image.repository)).size} 个仓库 · {registryImages.length} 个标签</span>
-                      <span>点仓库展开标签和详情</span>
+                      <span>点仓库查看标签</span>
                     </div>
                     <div className="p-2">
-                      <RegistryTree
+                      <RegistryRepoTable
                         key={registry}
                         images={registryImages}
                         expandedRepos={expandedRepos}
