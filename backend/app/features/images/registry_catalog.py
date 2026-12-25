@@ -307,6 +307,16 @@ def _json_object(response: httpx.Response, what: str) -> dict[str, Any]:
     return data
 
 
+def _json_list(response: httpx.Response, what: str) -> list[Any]:
+    try:
+        data = response.json()
+    except (ValueError, UnicodeDecodeError):
+        raise RegistryCatalogError(f"{what}不是有效 JSON") from None
+    if not isinstance(data, list):
+        raise RegistryCatalogError(f"{what}格式异常（应为 JSON 数组）")
+    return data
+
+
 # ── Discovery result ───────────────────────────────────────────
 
 
@@ -658,6 +668,185 @@ class RegistryCatalogClient:
         return tags
 
 
+async def _is_harbor(client: RegistryCatalogClient) -> bool:
+    """Probe Harbor's public systeminfo endpoint without failing discovery.
+
+    This is a single lightweight request on the already-established origin.
+    It deliberately does not run the Registry Bearer token challenge flow so
+    a non-Harbor 401 from /v2/_catalog is never retried or amplified.
+    """
+    if client._client is None or not client._base_url:
+        return False
+    headers = {"Accept": "application/json", "User-Agent": _user_agent()}
+    if client._basic and not (client._base_url.startswith("http://") and not client.allow_http_credentials):
+        headers["Authorization"] = client._basic
+    try:
+        response = await client._client.get(client._base_url + "/api/v2.0/systeminfo", headers=headers)
+    except Exception:
+        return False
+    if response.status_code != 200:
+        return False
+    try:
+        data = response.json()
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(
+        key in data
+        for key in ("harbor_version", "registry_url", "auth_mode", "with_chartmuseum", "project_creation_restriction")
+    )
+
+
+async def _harbor_list(
+    client: RegistryCatalogClient,
+    path: str,
+    params: dict[str, str],
+    what: str,
+) -> list[Any]:
+    response = await client._get_page(path, params=params, scope="")
+    if response.status_code != 200:
+        raise RegistryCatalogError(_describe_status(what, response.status_code))
+    return _json_list(response, what)
+
+
+async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscovery) -> CatalogDiscovery:
+    """Enumerate Harbor projects -> repositories -> artifact tags (bounded)."""
+    result.base_url = client.base_url
+    result.scheme = client.scheme
+    max_repositories = max(1, int(client.max_repositories))
+    max_tags = max(1, int(client.max_tags))
+    max_tag_repositories = max(1, int(settings.REGISTRY_CATALOG_MAX_TAG_REPOSITORIES))
+    page_size = max(1, min(100, max_repositories))
+
+    project_names: list[str] = []
+    page = 1
+    while len(project_names) < max_repositories and page <= max_repositories + 10:
+        try:
+            items = await _harbor_list(
+                client,
+                "/api/v2.0/projects",
+                {"page": str(page), "page_size": str(page_size)},
+                "读取 Harbor 项目列表失败",
+            )
+        except RegistryCatalogError as exc:
+            result.errors.append({"registry": client.registry, "error": _clip(str(exc))})
+            return result
+        except Exception as exc:
+            result.errors.append({"registry": client.registry, "error": _clip(f"{type(exc).__name__}: {exc}")})
+            return result
+        if not items:
+            break
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            if (
+                isinstance(name, str)
+                and name
+                and "/" not in name
+                and _REPO_PATH_RE.fullmatch(name)
+                and name not in project_names
+            ):
+                project_names.append(name)
+        if len(items) < page_size:
+            break
+        page += 1
+
+    repositories: list[str] = []
+    for project in project_names:
+        if len(repositories) >= max_repositories:
+            break
+        remaining = max_repositories - len(repositories)
+        repo_page_size = max(1, min(100, remaining))
+        page = 1
+        while len(repositories) < max_repositories and page <= max_repositories + 10:
+            try:
+                items = await _harbor_list(
+                    client,
+                    f"/api/v2.0/projects/{quote(project, safe='')}/repositories",
+                    {"page": str(page), "page_size": str(repo_page_size)},
+                    f"读取 Harbor 项目 {project} 的仓库列表失败",
+                )
+            except RegistryCatalogError as exc:
+                result.errors.append({"registry": client.registry, "error": _clip(str(exc))})
+                break
+            except Exception as exc:
+                result.errors.append({"registry": client.registry, "error": _clip(f"{type(exc).__name__}: {exc}")})
+                break
+            if not items:
+                break
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name")
+                if not isinstance(name, str) or not name:
+                    continue
+                full = name if name.startswith(project + "/") else f"{project}/{name}"
+                if not _REPO_PATH_RE.fullmatch(full) or full in repositories:
+                    continue
+                if len(repositories) >= max_repositories:
+                    break
+                repositories.append(full)
+            if len(items) < repo_page_size or len(repositories) >= max_repositories:
+                break
+            page += 1
+
+    result.repositories = list(repositories)
+    artifact_page_size = max(1, min(100, max_tags))
+    for full in repositories[:max_tag_repositories]:
+        if "/" not in full:
+            continue
+        project, repo_name = full.split("/", 1)
+        encoded_repo = quote(quote(repo_name, safe=""), safe="")
+        tags: list[str] = []
+        seen: set[str] = set()
+        page = 1
+        while len(tags) < max_tags and page <= max_tags + 10:
+            try:
+                artifacts = await _harbor_list(
+                    client,
+                    f"/api/v2.0/projects/{quote(project, safe='')}/repositories/{encoded_repo}/artifacts",
+                    {"page": str(page), "page_size": str(artifact_page_size), "with_tag": "true"},
+                    f"读取 Harbor 仓库 {full} 的 Artifacts 失败",
+                )
+            except RegistryCatalogError as exc:
+                result.errors.append(
+                    {"registry": client.registry, "repository": f"{client.registry}/{full}", "error": _clip(str(exc))}
+                )
+                break
+            except Exception as exc:
+                result.errors.append(
+                    {
+                        "registry": client.registry,
+                        "repository": f"{client.registry}/{full}",
+                        "error": _clip(f"{type(exc).__name__}: {exc}"),
+                    }
+                )
+                break
+            if not artifacts:
+                break
+            for artifact in artifacts:
+                if not isinstance(artifact, dict):
+                    continue
+                raw_tags = artifact.get("tags") or []
+                if not isinstance(raw_tags, list):
+                    continue
+                for raw_tag in raw_tags:
+                    tag = raw_tag.get("name") if isinstance(raw_tag, dict) else raw_tag if isinstance(raw_tag, str) else None
+                    if not isinstance(tag, str) or not _TAG_RE.fullmatch(tag) or tag in seen:
+                        continue
+                    if len(tags) >= max_tags:
+                        break
+                    seen.add(tag)
+                    tags.append(tag)
+            if len(artifacts) < artifact_page_size or len(tags) >= max_tags:
+                break
+            page += 1
+        result.tags[full] = tags
+    return result
+
+
 async def discover_registry(
     registry: str,
     *,
@@ -682,6 +871,11 @@ async def discover_registry(
         try:
             repositories = await client.list_repositories()
         except RegistryCatalogError as exc:
+            # Harbor does not normally expose a usable /v2/_catalog; only
+            # when the v2 catalog call fails do we spend one probe on Harbor's
+            # REST API, keeping ordinary Registry v2 traffic unchanged.
+            if await _is_harbor(client):
+                return await _discover_harbor(client, result)
             result.base_url = client.base_url
             result.scheme = client.scheme
             result.errors.append({"registry": client.registry, "error": _clip(str(exc))})
@@ -691,6 +885,10 @@ async def discover_registry(
             result.scheme = client.scheme
             result.errors.append({"registry": client.registry, "error": _clip(f"{type(exc).__name__}: {exc}")})
             return result
+        if not repositories and await _is_harbor(client):
+            # Some Harbor deployments answer /v2/_catalog with an empty list
+            # instead of an error; use the project/repository API in that case.
+            return await _discover_harbor(client, result)
         result.repositories = list(repositories)
         result.base_url = client.base_url
         result.scheme = client.scheme

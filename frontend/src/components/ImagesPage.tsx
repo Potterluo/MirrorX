@@ -23,7 +23,10 @@ import { apiClient, imageBundleDownloadUrl } from '@/api/client';
 import { ImageSearchPanel } from '@/components/ImageSearchPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { taskKeys } from '@/hooks/useTasks';
 import type { ImageBundle, RegistryImage, RegistryInfo, SyncTask } from '@/types';
 import { formatBytes, formatDateTime, formatRelative, kindLabel } from '@/lib/artifacts';
@@ -50,14 +53,11 @@ const STATE_META: Record<string, { label: string; cls: string }> = {
   failed: { label: '失败', cls: 'is-danger' },
 };
 
-function registrySourceMeta(item: RegistryInfo): {
+function registrySourceMeta(_item: RegistryInfo): {
   label: string;
-  variant: 'success' | 'soft' | 'outline';
+  variant: 'success';
 } {
-  const source = item.source ?? (item.configured ? (item.count > 0 ? 'configured+known' : 'configured') : 'known');
-  if (source === 'configured+known') return { label: '配置 + 引用', variant: 'success' };
-  if (source === 'configured') return { label: '配置', variant: 'soft' };
-  return { label: '任务引用', variant: 'outline' };
+  return { label: '受管', variant: 'success' };
 }
 
 function SyncDialog({
@@ -147,6 +147,10 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   const [registryError, setRegistryError] = useState('');
   const [refreshingRegistry, setRefreshingRegistry] = useState(false);
   const [registryNotice, setRegistryNotice] = useState('');
+  const [exportTarget, setExportTarget] = useState<RegistryImage | null>(null);
+  const [exportPlatform, setExportPlatform] = useState('__all__');
+  const [exportingRegistryImage, setExportingRegistryImage] = useState(false);
+  const [lastRegistryExport, setLastRegistryExport] = useState<{ taskId: number; source: string } | null>(null);
 
   const loadBundles = useCallback(() => {
     setBundlesLoading(true);
@@ -215,7 +219,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   // These dialogs/drawer are local to ImagesPage; App's global Escape handler
   // skips keys inside [role="dialog"], so close the topmost local overlay here.
   useEffect(() => {
-    if (!syncInitial && !selectedBundle) return;
+    if (!syncInitial && !selectedBundle && !exportTarget) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
@@ -223,11 +227,15 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
         setSyncInitial(null);
         return;
       }
+      if (exportTarget) {
+        if (!exportingRegistryImage) setExportTarget(null);
+        return;
+      }
       setSelectedBundle(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [syncInitial, selectedBundle]);
+  }, [syncInitial, selectedBundle, exportTarget, exportingRegistryImage]);
 
   const refreshRegistryCache = async () => {
     setRefreshingRegistry(true);
@@ -242,19 +250,16 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       parts.push(`更新 ${result.refreshed} 个标签`);
       let notice = parts.join('，');
       if ((checked ?? 0) === 0) {
-        notice += '。当前 Registry 未加入 MANAGED_REGISTRIES，仅刷新已知引用的标签；加入受管列表后才支持 _catalog 目录发现。';
+        notice += '。当前 Registry 未加入 MANAGED_REGISTRIES，无法刷新目录。';
       } else if (result.errors.length) {
         const first = result.errors[0];
         const scope = first.registry || first.repository || '';
         notice += `；${result.errors.length} 项失败${scope ? `（${scope}：${first.error}）` : `（${first.error}）`}`;
         if ((discovered ?? 0) === 0) {
-          notice += '。未发现可枚举的仓库：当前 Registry 可能不支持 v2 _catalog 或鉴权失败，仅显示已知任务 / 离线包引用。';
+          notice += '。未发现可枚举的仓库：当前 Registry 可能不支持 Registry v2 _catalog / Harbor API，或鉴权失败；请检查 auth.json 或上方错误。';
         }
       } else if ((discovered ?? 0) === 0) {
-        notice += '。未发现可枚举的仓库，仅显示已知引用。';
-      }
-      if ((result.skipped_known_repositories ?? 0) > 0) {
-        notice += `；已知引用较多，本次每个 Registry 仅逐个刷新最新 8 个仓库的标签（另有 ${result.skipped_known_repositories} 个使用缓存）。`;
+        notice += '。该 Registry 当前没有可枚举的镜像。';
       }
       setRegistryNotice(notice);
       if (result.errors.length) toast.error(`部分 Registry 刷新失败：${result.errors[0].error}`);
@@ -269,6 +274,31 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
 
   const currentRegistry = registries.find((item) => item.id === registry) ?? null;
   const selectedTaskId = selectedBundle?.task_id ?? null;
+  const exportImageRef = exportTarget ? `${exportTarget.registry}/${exportTarget.repository}:${exportTarget.tag}` : '';
+
+  const exportRegistryImage = async () => {
+    if (!exportTarget || exportingRegistryImage) return;
+    setExportingRegistryImage(true);
+    try {
+      const source = `${exportTarget.registry}/${exportTarget.repository}:${exportTarget.tag}`;
+      const result = await apiClient.exportImageBundle({
+        source_image: source,
+        tls_verify: currentRegistry?.tls_verify ?? true,
+        platform: exportPlatform === '__all__' ? null : exportPlatform,
+      });
+      void queryClient.invalidateQueries({ queryKey: taskKeys.all });
+      void queryClient.invalidateQueries({ queryKey: taskKeys.stats() });
+      setReloadTick((value) => value + 1);
+      setLastRegistryExport({ taskId: result.task.id, source });
+      setExportTarget(null);
+      setExportPlatform('__all__');
+      toast.success(`已创建离线导出任务 #${result.task.id}，完成后可在本地镜像包下载。`);
+    } catch (error) {
+      toast.error(`导出离线包失败：${messageOf(error, '未知错误')}`);
+    } finally {
+      setExportingRegistryImage(false);
+    }
+  };
 
   return (
     <div className="view">
@@ -369,27 +399,33 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       ) : (
         <div>
           <div className="stat-line">
-            <span className="stat"><b>{registries.length}</b>已知 Registry</span><span className="divider">·</span>
-            <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b>已知镜像引用</span>
-            <span className="chip chip-outline"><ServerIcon size={11} />已知引用只读视图</span>
+            <span className="stat"><b>{registries.length}</b>受管 Registry</span><span className="divider">·</span>
+            <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b>已发现镜像</span>
+            <span className="chip chip-outline"><ServerIcon size={11} />仅受管配置</span>
           </div>
           <p className="panel-note mb-3">
-            只读展示 MirrorX 已知引用与标签缓存；在线搜索请用「镜像搜索」的上游搜索 API，不在此页。刷新会尝试从 <code className="font-mono">MANAGED_REGISTRIES</code> 各受管 Registry 的 v2 <code className="font-mono">_catalog</code> 发现仓库并更新 tags；不支持 catalog 的 Registry（如 Docker Hub）仍只显示已知任务 / 离线包引用，不是全量枚举所有远端。<code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）仅用于鉴权。
+            只读展示 <code className="font-mono">MANAGED_REGISTRIES</code> 受管 Registry 中发现的仓库与标签，不再合并任务 / 离线包的已知引用。刷新会从受管 Registry 发现镜像：支持 Registry v2 <code className="font-mono">_catalog</code> 与 Harbor API v2.0；Harbor 的私有项目需在 <code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）配置凭据。可直接从镜像行「导出离线包」，无需先同步。
           </p>
           {registryNotice ? <p className="panel-note" style={{ marginBottom: 8 }}>{registryNotice}</p> : null}
+          {lastRegistryExport ? (
+            <div className="panel-note mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span>已创建离线导出任务 #{lastRegistryExport.taskId}（<code className="font-mono">{lastRegistryExport.source}</code>），正在后台导出。</span>
+              <Button type="button" size="xs" variant="outline" onClick={() => { setLastRegistryExport(null); onTabChange('local'); }}>前往本地镜像包下载</Button>
+            </div>
+          ) : null}
           {registryError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{registryError}</span></div> : null}
           <div className="toolbar">
-            <span className="toolbar-label">当前已知 Registry</span>
+            <span className="toolbar-label">当前受管 Registry</span>
             <span className="chip chip-blue"><ServerIcon size={11} />{registry || '—'}</span>
             <span style={{ flex: 1 }} />
-            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="尝试从 MANAGED_REGISTRIES 各受管 Registry 的 v2 _catalog 发现仓库并更新 tags；不支持目录接口的 Registry 仅显示已知引用，不是全量枚举所有远端" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新 Registry 目录与标签</Button>
+            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="从当前受管 Registry 发现仓库与标签（Registry v2 _catalog / Harbor API v2.0）" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新 Registry 目录与标签</Button>
           </div>
           {registries.length === 0 ? (
-            <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有已知 Registry</strong><p>配置 MANAGED_REGISTRIES 或创建镜像任务后，这里会显示已知引用。</p></div>
+            <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有受管 Registry</strong><p>请先在 <code className="font-mono">MANAGED_REGISTRIES</code> 中配置需要浏览的 Registry（如 Harbor），然后刷新目录。</p></div>
           ) : (
             <div className="registry-layout">
               <aside className="registry-list" aria-label="Registry 列表">
-                <div className="registry-list-head">已知 Registry</div>
+                <div className="registry-list-head">受管 Registry</div>
                 {registries.map((item) => (
                   <button
                     key={item.id}
@@ -406,7 +442,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                           const meta = registrySourceMeta(item);
                           return <Badge variant={meta.variant} className="h-4 px-1.5 text-[10px]">{meta.label}</Badge>;
                         })()}
-                        <span className="count">{item.count} 个引用</span>
+                        <span className="count">{item.count} 个镜像</span>
                       </span>
                     </span>
                   </button>
@@ -427,6 +463,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                             <td><div className="platform-pills">{image.platforms.length ? image.platforms.slice(0, 3).map((item) => <span key={item} className="platform">{item.replace('linux/', '')}</span>) : <span className="faint">—</span>}</div></td>
                             <td className="mono-nowrap">{image.size_bytes ? formatBytes(image.size_bytes) : '—'}</td>
                             <td><div className="row-actions">
+                              <Button type="button" size="xs" variant="outline" onClick={() => { setExportPlatform('__all__'); setExportTarget(image); }}><DownloadIcon size={11} />导出离线包</Button>
                               <Button type="button" size="xs" variant="outline" onClick={() => setSyncInitial(`${image.registry}/${image.repository}:${image.tag}`)}><PlayIcon size={11} />同步</Button>
                             </div></td>
                           </tr>
@@ -436,9 +473,9 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   </div>
                 ) : (
                   currentRegistry?.configured && currentRegistry.count === 0 ? (
-                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>已配置的 Registry 还没有镜像引用</strong><p>已配置受管 Registry，但 MirrorX 还没有它的镜像引用；刷新 Registry 目录或创建镜像同步 / 离线导出任务后会出现在已知引用里。</p></div>
+                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有发现这个 Registry 的镜像</strong><p>点击上方「刷新 Registry 目录与标签」：支持 Registry v2 _catalog 的会列出仓库与标签，Harbor 会通过 API v2.0 浏览项目、仓库与标签。若接口不支持或鉴权失败，会在刷新结果中提示。</p></div>
                   ) : (
-                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>这个 Registry 下没有匹配的已知引用</strong><p>调整搜索关键词或切换到其他 Registry；刷新会尝试从受管 Registry 的 v2 _catalog 发现仓库并更新标签，不支持 catalog 的 Registry 仅显示已知引用。</p></div>
+                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有匹配的镜像</strong><p>调整搜索关键词或切换到其他受管 Registry；也可以刷新当前 Registry 的目录与标签。</p></div>
                   )
                 )}
               </div>
@@ -542,6 +579,53 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             </div>
           </aside>
         </div>
+      ) : null}
+
+      {exportTarget ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !exportingRegistryImage) {
+              setExportTarget(null);
+              setExportPlatform('__all__');
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>导出离线镜像包</DialogTitle>
+              <DialogDescription>直接从受管 Registry 拉取镜像并打包，无需先创建同步任务。</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-1">
+              <div className="space-y-1.5">
+                <Label>镜像引用</Label>
+                <code className="block break-all rounded-md border border-border bg-secondary/50 px-2.5 py-2 font-mono text-xs text-foreground">{exportImageRef}</code>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="registry-export-platform">导出架构</Label>
+                <Select value={exportPlatform} onValueChange={setExportPlatform} disabled={exportingRegistryImage}>
+                  <SelectTrigger id="registry-export-platform" className="w-full" aria-label="导出架构">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">全部架构（镜像索引包含的所有平台）</SelectItem>
+                    <SelectItem value="linux/amd64">linux/amd64</SelectItem>
+                    <SelectItem value="linux/arm64">linux/arm64</SelectItem>
+                    <SelectItem value="linux/arm/v7">linux/arm/v7</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">导出会在后台任务队列执行；完成后到「本地镜像包」下载 tar 与 sidecar，无需再同步到其他 Registry。</p>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={exportingRegistryImage} onClick={() => { setExportTarget(null); setExportPlatform('__all__'); }}>取消</Button>
+              <Button type="button" disabled={exportingRegistryImage} onClick={() => void exportRegistryImage()}>
+                {exportingRegistryImage ? <LoaderCircleIcon size={14} className="spin" /> : <DownloadIcon size={14} />}
+                {exportingRegistryImage ? '正在创建导出任务…' : '开始导出'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       ) : null}
 
       {syncInitial ? (

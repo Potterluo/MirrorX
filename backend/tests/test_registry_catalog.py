@@ -351,7 +351,7 @@ def test_discover_catalog_http_error_is_registry_level_non_fatal(tmp_path, monke
 
     result = asyncio.run(registry_catalog.discover_registry(host, transport=httpx.MockTransport(handler)))
     assert result.repositories == [] and result.tags == {}
-    assert len(calls) == 1  # a plain error status is never retried
+    assert len(calls) == 2  # catalog error + one Harbor probe; neither is retried
     assert len(result.errors) == 1
     error = result.errors[0]
     assert error["registry"] == host and "error" in error
@@ -460,7 +460,7 @@ def test_public_http_fallback_401_is_final_and_never_negotiates_credentials(tmp_
     assert len(result.errors) == 1 and "HTTP 401" in result.errors[0]["error"]
     assert token_calls == []
     http_requests = [r for r in calls if r.url.scheme == "http"]
-    assert len(http_requests) == 1  # 401 on anonymous HTTP is final
+    assert len(http_requests) == 2  # catalog 401 + one anonymous Harbor probe; neither is retried
     assert "authorization" not in http_requests[0].headers
     assert secret not in json.dumps(result, default=str)
 
@@ -543,7 +543,7 @@ def test_bad_basic_credentials_report_401_without_leaking_secret(tmp_path, monke
         result = asyncio.run(
             registry_catalog.discover_registry(host, transport=httpx.MockTransport(handler))
         )
-    assert len(calls) == 1  # Basic 401 is final - no retry loop
+    assert len(calls) == 2  # Basic 401 + one Harbor probe, no retry loop
     assert result.repositories == [] and len(result.errors) == 1
     assert "HTTP 401" in result.errors[0]["error"]
     assert secret not in json.dumps(result, default=str)
@@ -681,7 +681,7 @@ def test_bearer_token_failure_is_reported_once_and_not_retried(tmp_path, monkeyp
     )
     assert result.registry == "docker.io"
     assert result.repositories == [] and result.tags == {}
-    assert len(registry_calls) == 1
+    assert len(registry_calls) == 1  # token failure happens before any usable origin is cached
     assert len(token_calls) == 1
     # No plain-http downgrade for a public host.
     assert all(r.url.scheme == "https" for r in registry_calls + token_calls)
@@ -711,7 +711,7 @@ def test_registry_rejecting_fresh_bearer_token_stops_after_one_retry(tmp_path, m
     result = asyncio.run(
         registry_catalog.discover_registry(host, transport=httpx.MockTransport(handler))
     )
-    assert len(registry_calls) == 2  # initial 401 + exactly one Bearer retry
+    assert len(registry_calls) == 3  # initial 401 + exactly one Bearer retry + one Harbor probe
     assert len(token_calls) == 1
     assert result.repositories == [] and len(result.errors) == 1
     assert "HTTP 401" in result.errors[0]["error"]
@@ -852,7 +852,7 @@ def test_refresh_discovers_configured_registry_with_real_http_registry_v2(db_ses
         assert registries["total"] == 1
         item = registries["items"][0]
         assert item["id"] == registry and item["configured"] is True
-        assert item["count"] == 6 and item["source"] == "configured+known" and item["online"] is True
+        assert item["count"] == 6 and item["source"] == "configured" and item["online"] is True
 
         listing = bundle_service.list_registry_images(db_session, registry=registry)
         assert listing["registry"] == registry and listing["total"] == 6
@@ -894,19 +894,12 @@ def test_refresh_discovers_configured_registry_with_real_http_registry_v2(db_ses
         thread.join(timeout=3)
 
 
-def test_refresh_merges_known_refs_skopeo_tags_and_catalog_discovery(db_session, monkeypatch, tmp_path):
-    _base_settings(monkeypatch, tmp_path, managed="good.example.com, bad.example.com, known.example.com")
+def test_refresh_discovers_only_configured_and_ignores_known_refs(db_session, monkeypatch, tmp_path):
+    _base_settings(monkeypatch, tmp_path, managed="good.example.com, bad.example.com")
     monkeypatch.setattr(settings, "REGISTRY_CATALOG_INSECURE", False)
     _task(db_session, source="known.example.com/team/app:v1", target="known.example.com/team/app:v2")
     _bundle(db_session, "known.example.com/team/bundle:1.0", name="known-bundle")
-
-    skopeo_calls = _fake_skopeo(
-        monkeypatch,
-        {
-            "known.example.com/team/app": ["v1", "v2", "v3"],
-            "known.example.com/team/bundle": ["1.0", "1.1"],
-        },
-    )
+    skopeo_calls = _fake_skopeo(monkeypatch, {"known.example.com/team/app": ["v1", "v2", "v3"]})
     discovery_calls = _fake_discovery(
         monkeypatch,
         {
@@ -927,104 +920,60 @@ def test_refresh_merges_known_refs_skopeo_tags_and_catalog_discovery(db_session,
                 ],
             ),
             "known.example.com": CatalogDiscovery(
-                registry="known.example.com",
-                repositories=["team/app"],
-                tags={"team/app": ["v1", "v2", "v4"]},
+                registry="known.example.com", repositories=["team/app"], tags={"team/app": ["v1", "v2", "v4"]}
             ),
         },
     )
-
     result = asyncio.run(bundle_service.refresh_registry_cache(db_session))
-    assert skopeo_calls == ["known.example.com/team/app", "known.example.com/team/bundle"]
-    assert discovery_calls == ["good.example.com", "bad.example.com", "known.example.com"]
-    # 5 skopeo tags + (3 + 2 + 3) catalog tags, all upserted once per entry
-    assert result["refreshed"] == 13
-    assert result["repositories"] == 5  # known app/bundle + good app/new/broken
-    assert result["registries_checked"] == 3
-    assert result["discovered_repositories"] == 4  # 3 good + 0 bad + 1 known
+    assert skopeo_calls == []
+    assert discovery_calls == ["good.example.com", "bad.example.com"]
+    assert result["refreshed"] == 5
+    assert result["repositories"] == 3
+    assert result["registries_checked"] == 2
+    assert result["discovered_repositories"] == 3
     assert len(result["errors"]) == 2
     assert {error["registry"] for error in result["errors"]} == {"bad.example.com", "good.example.com"}
-    for error in result["errors"]:
-        assert isinstance(error, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in error.items())
     assert any(error.get("repository") == "good.example.com/team/broken" for error in result["errors"])
 
     rows = db_session.query(RegistryImage).all()
-    by_key = {(row.registry, row.repository, row.tag): row for row in rows}
-    assert len(rows) == len(by_key) == 11
-    assert set(by_key) == {
-        ("known.example.com", "team/app", "v1"),
-        ("known.example.com", "team/app", "v2"),
-        ("known.example.com", "team/app", "v3"),
-        ("known.example.com", "team/app", "v4"),
-        ("known.example.com", "team/bundle", "1.0"),
-        ("known.example.com", "team/bundle", "1.1"),
-        ("good.example.com", "team/app", "v1"),
-        ("good.example.com", "team/app", "v2"),
-        ("good.example.com", "team/app", "latest"),
-        ("good.example.com", "team/new", "latest"),
-        ("good.example.com", "team/new", "v2"),
+    assert len(rows) == 5
+    assert {(row.registry, row.repository, row.tag, row.source) for row in rows} == {
+        ("good.example.com", "team/app", "v1", "catalog"),
+        ("good.example.com", "team/app", "v2", "catalog"),
+        ("good.example.com", "team/app", "latest", "catalog"),
+        ("good.example.com", "team/new", "latest", "catalog"),
+        ("good.example.com", "team/new", "v2", "catalog"),
     }
-    assert {row.source for row in rows if row.registry == "good.example.com"} == {"catalog"}
-    # Existing skopeo provenance is kept when the catalog later sees the same tag.
-    assert by_key[("known.example.com", "team/app", "v1")].source == "skopeo"
-    assert by_key[("known.example.com", "team/app", "v4")].source == "catalog"
-    assert by_key[("known.example.com", "team/bundle", "1.0")].source == "skopeo"
     assert all(row.last_seen_at is not None for row in rows)
-    # Catalog writes a UTC ISO timestamp; skopeo rows keep whatever metadata they had.
-    assert all(str(by_key[("good.example.com", "team/app", "v1")].updated_at).endswith("+00:00") for _ in [0])
 
     registries = {item["id"]: item for item in bundle_service.list_registries(db_session)["items"]}
-    assert registries["known.example.com"] == {
-        "id": "known.example.com",
-        "label": "known.example.com",
-        "online": True,
-        "count": 6,
-        "configured": True,
-        "source": "configured+known",
-    }
+    assert set(registries) == {"good.example.com", "bad.example.com"}
     assert registries["good.example.com"]["count"] == 5
     assert registries["good.example.com"]["configured"] is True
-    assert registries["good.example.com"]["source"] == "configured+known"
+    assert registries["good.example.com"]["source"] == "configured"
     assert registries["bad.example.com"]["count"] == 0
-    assert registries["bad.example.com"]["configured"] is True
     assert registries["bad.example.com"]["source"] == "configured"
+    assert "known.example.com" not in registries
 
-    known = bundle_service.list_registry_images(db_session, registry="known.example.com")
-    assert known["total"] == 6
-    assert [(e["tag"], e["source"]) for e in known["items"] if e["repository"] == "team/app"] == [
-        ("v1", "skopeo"),
-        ("v2", "skopeo"),
-        ("v3", "skopeo"),
-        ("v4", "catalog"),
-    ]
+    assert bundle_service.list_registry_images(db_session, registry="known.example.com")["total"] == 0
     good = bundle_service.list_registry_images(db_session, registry="good.example.com")
     assert good["total"] == 5
     assert all(entry["source"] == "catalog" for entry in good["items"])
     assert bundle_service.list_registry_images(db_session, registry="good.example.com", q="NEW")["total"] == 2
     assert bundle_service.list_registry_images(db_session, registry="good.example.com", q="absent")["total"] == 0
-    all_images = bundle_service.list_registry_images(db_session)
-    assert all_images["total"] == 11
-    keys = [(e["registry"], e["repository"], e["tag"]) for e in all_images["items"]]
-    assert keys == sorted(keys)
+    assert bundle_service.list_registry_images(db_session)["total"] == 5
 
-    # Refresh again: nothing is duplicated, results and browse counts are stable.
     result2 = asyncio.run(bundle_service.refresh_registry_cache(db_session))
-    assert result2["refreshed"] == 13
-    assert result2["repositories"] == 5 and result2["registries_checked"] == 3
-    assert result2["discovered_repositories"] == 4
-    assert len(result2["errors"]) == 2
-    assert db_session.query(RegistryImage).count() == 11
-    registries2 = {item["id"]: item for item in bundle_service.list_registries(db_session)["items"]}
-    assert registries2["known.example.com"]["count"] == 6
-    assert registries2["good.example.com"]["count"] == 5
-    assert registries2["bad.example.com"]["count"] == 0
-    assert bundle_service.list_registry_images(db_session)["total"] == 11
+    assert result2["refreshed"] == 5 and result2["repositories"] == 3
+    assert result2["registries_checked"] == 2 and result2["discovered_repositories"] == 3
+    assert db_session.query(RegistryImage).count() == 5
+    assert bundle_service.list_registry_images(db_session)["total"] == 5
 
 
-def test_refresh_catalog_failure_keeps_known_tags_refreshed(db_session, monkeypatch, tmp_path):
+def test_refresh_catalog_failure_keeps_configured_registry_empty(db_session, monkeypatch, tmp_path):
     _base_settings(monkeypatch, tmp_path, managed="down.example.com, good.example.com")
     _task(db_session, source="down.example.com/team/app:v1", target="down.example.com/team/app:v2")
-    _fake_skopeo(monkeypatch, {"down.example.com/team/app": ["v1", "v2", "v3"]})
+    skopeo_calls = _fake_skopeo(monkeypatch, {"down.example.com/team/app": ["v1", "v2", "v3"]})
     disconnect = httpx.ConnectError("connection refused")
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1036,35 +985,26 @@ def test_refresh_catalog_failure_keeps_known_tags_refreshed(db_session, monkeypa
 
     _discovery_via_transport(monkeypatch, httpx.MockTransport(handler))
     result = asyncio.run(bundle_service.refresh_registry_cache(db_session))
-    # down.example.com (known ref + configured): catalog network error is recorded,
-    # but skopeo tags still populate the cache.
+    assert skopeo_calls == []
     assert result["registries_checked"] == 2
     assert result["discovered_repositories"] == 1
-    assert result["repositories"] == 2  # down.example.com/team/app + good.example.com/team/fresh
-    assert result["refreshed"] == 4  # 3 skopeo tags + 1 catalog tag
+    assert result["repositories"] == 1
+    assert result["refreshed"] == 1
     down_errors = [e for e in result["errors"] if e.get("registry") == "down.example.com"]
-    assert len(down_errors) == 1 and "ConnectError" in down_errors[0]["error"] and "error" in down_errors[0]
+    assert len(down_errors) == 1 and "ConnectError" in down_errors[0]["error"]
     assert not any(e.get("registry") == "good.example.com" for e in result["errors"])
 
     registries = {item["id"]: item for item in bundle_service.list_registries(db_session)["items"]}
-    assert registries["down.example.com"]["count"] == 3
-    assert registries["down.example.com"]["configured"] is True
-    assert registries["down.example.com"]["source"] == "configured+known"
+    assert registries["down.example.com"]["count"] == 0
+    assert registries["down.example.com"]["source"] == "configured"
     assert registries["good.example.com"]["count"] == 1
-    assert registries["good.example.com"]["source"] == "configured+known"
-    down = bundle_service.list_registry_images(db_session, registry="down.example.com")
-    assert [(e["tag"], e["source"]) for e in down["items"]] == [("v1", "skopeo"), ("v2", "skopeo"), ("v3", "skopeo")]
+    assert bundle_service.list_registry_images(db_session, registry="down.example.com")["total"] == 0
     good = bundle_service.list_registry_images(db_session, registry="good.example.com")
     assert [(e["repository"], e["tag"], e["source"]) for e in good["items"]] == [("team/fresh", "latest", "catalog")]
 
 
-def test_refresh_catalog_survives_skopeo_failure_and_unexpected_catalog_exception(db_session, monkeypatch, tmp_path):
+def test_refresh_survives_unexpected_catalog_exception_without_known_fallback(db_session, monkeypatch, tmp_path):
     _base_settings(monkeypatch, tmp_path, managed="catalog.example.com, crash.example.com")
-
-    async def broken_skopeo(repo_ref: str):
-        raise DiscoveryError(f"skopeo not found for {repo_ref}")
-
-    monkeypatch.setattr(bundle_service, "list_tags", broken_skopeo)
     _task(db_session, source="catalog.example.com/team/known:v1", target="crash.example.com/team/known:v1")
     _fake_discovery(
         monkeypatch,
@@ -1078,23 +1018,16 @@ def test_refresh_catalog_survives_skopeo_failure_and_unexpected_catalog_exceptio
         },
     )
     result = asyncio.run(bundle_service.refresh_registry_cache(db_session))
-    # skopeo failed for both known repositories, catalog still fills what it can.
-    skopeo_errors = [e for e in result["errors"] if "skopeo not found" in e["error"]]
-    assert len(skopeo_errors) == 2
-    assert all(error.get("registry") for error in skopeo_errors)
-    crash_errors = [
-        e for e in result["errors"] if e.get("registry") == "crash.example.com" and "repository" not in e
-    ]
+    crash_errors = [e for e in result["errors"] if e.get("registry") == "crash.example.com" and "repository" not in e]
     assert len(crash_errors) == 1 and "RuntimeError" in crash_errors[0]["error"]
     assert result["refreshed"] == 2
     assert result["registries_checked"] == 2
     assert result["discovered_repositories"] == 1
-    assert result["repositories"] == 2  # both known repo refs are still counted
+    assert result["repositories"] == 1
 
     registries = {item["id"]: item for item in bundle_service.list_registries(db_session)["items"]}
-    # crash.example.com keeps its known reference count even though its catalog failed.
-    assert registries["crash.example.com"]["count"] == 1
-    assert registries["crash.example.com"]["source"] == "configured+known"
+    assert registries["crash.example.com"]["count"] == 0
+    assert registries["crash.example.com"]["source"] == "configured"
     assert registries["catalog.example.com"]["count"] == 2
     rows = db_session.query(RegistryImage).all()
     assert {(row.registry, row.repository, row.tag, row.source) for row in rows} == {
@@ -1103,7 +1036,7 @@ def test_refresh_catalog_survives_skopeo_failure_and_unexpected_catalog_exceptio
     }
 
 
-def test_refresh_with_explicit_registry_only_processes_that_registry(db_session, monkeypatch, tmp_path):
+def test_refresh_with_explicit_registry_only_processes_configured_registry(db_session, monkeypatch, tmp_path):
     _base_settings(monkeypatch, tmp_path, managed="good.example.com, bad.example.com")
     _task(db_session, source="bad.example.com/team/app:v1", target="bad.example.com/team/app:v2")
     skopeo_calls = _fake_skopeo(monkeypatch, {"bad.example.com/team/app": ["v1", "v2"]})
@@ -1111,30 +1044,30 @@ def test_refresh_with_explicit_registry_only_processes_that_registry(db_session,
         monkeypatch,
         {
             "good.example.com": CatalogDiscovery(
-                registry="good.example.com",
-                repositories=["team/app"],
-                tags={"team/app": ["latest"]},
+                registry="good.example.com", repositories=["team/app"], tags={"team/app": ["latest"]}
             ),
             "bad.example.com": CatalogDiscovery(registry="bad.example.com", errors=[{"registry": "bad.example.com", "error": "HTTP 401"}]),
         },
     )
     result = asyncio.run(bundle_service.refresh_registry_cache(db_session, registry="good.example.com"))
     assert discovery_calls == ["good.example.com"]
-    assert skopeo_calls == []  # bad.example.com's known refs are not touched
+    assert skopeo_calls == []
     assert result["registries_checked"] == 1 and result["discovered_repositories"] == 1
     assert result["refreshed"] == 1 and result["repositories"] == 1 and result["errors"] == []
     registries = {item["id"]: item for item in bundle_service.list_registries(db_session)["items"]}
     assert registries["good.example.com"]["count"] == 1
-    # bad.example.com still shows its untouched known references and zero cache rows.
-    assert registries["bad.example.com"]["count"] == 2
-    assert {entry["tag"] for entry in bundle_service.list_registry_images(db_session, registry="bad.example.com")["items"]} == {"v1", "v2"}
+    assert registries["bad.example.com"]["count"] == 0
+    assert bundle_service.list_registry_images(db_session, registry="bad.example.com")["total"] == 0
 
-    # An explicit refresh of a registry that only exists in the cache still probes it.
     discovery_calls.clear()
     result2 = asyncio.run(bundle_service.refresh_registry_cache(db_session, registry="https://GOOD.example.com/"))
     assert discovery_calls == ["good.example.com"]
     assert result2["refreshed"] == 1 and result2["errors"] == []
     assert db_session.query(RegistryImage).filter(RegistryImage.registry == "good.example.com").count() == 1
+
+    discovery_calls.clear()
+    result3 = asyncio.run(bundle_service.refresh_registry_cache(db_session, registry="known.example.com"))
+    assert discovery_calls == [] and result3["registries_checked"] == 0 and result3["errors"] == []
 
 
 # ── API contract ───────────────────────────────────────────────
@@ -1143,7 +1076,7 @@ def test_refresh_with_explicit_registry_only_processes_that_registry(db_session,
 def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_session, monkeypatch, tmp_path):
     _base_settings(monkeypatch, tmp_path, managed="good.example.com")
     _task(db_session, source="known.example.com/team/app:v1", target="known.example.com/team/app:v2")
-    _fake_skopeo(monkeypatch, {"known.example.com/team/app": ["v1", "v2"]})
+    skopeo_calls = _fake_skopeo(monkeypatch, {"known.example.com/team/app": ["v1", "v2"]})
     discovery_calls = _fake_discovery(
         monkeypatch,
         {
@@ -1152,31 +1085,30 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
                 repositories=["models/qwen"],
                 tags={"models/qwen": ["latest", "v1"]},
             ),
-            "known.example.com": CatalogDiscovery(registry="known.example.com", errors=[{"registry": "known.example.com", "error": "HTTP 401"}]),
+            "known.example.com": CatalogDiscovery(registry="known.example.com", repositories=["should/not"], tags={"should/not": ["x"]}),
         },
     )
-
     response = client.post("/api/registries/refresh")
     assert response.status_code == 200
     payload = response.json()
     assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories", "skipped_known_repositories"}
     assert payload["skipped_known_repositories"] == 0
-    assert payload["refreshed"] == 4  # 2 skopeo + 2 catalog
-    # Non-configured known registries are not crawled for _catalog.
+    assert payload["refreshed"] == 2
     assert payload["errors"] == []
-    assert payload["repositories"] == 2
+    assert payload["repositories"] == 1
     assert payload["registries_checked"] == 1
     assert payload["discovered_repositories"] == 1
     assert discovery_calls == ["good.example.com"]
-    assert isinstance(payload["errors"], list) and all(isinstance(item, dict) for item in payload["errors"])
+    assert skopeo_calls == []
 
     registries = client.get("/api/registries").json()
     by_id = {item["id"]: item for item in registries["items"]}
-    assert registries["total"] == 2
+    assert registries["total"] == 1
+    assert set(by_id) == {"good.example.com"}
     assert by_id["good.example.com"]["count"] == 2
-    assert by_id["good.example.com"]["source"] == "configured+known"
-    assert by_id["known.example.com"]["count"] == 2
-    assert by_id["known.example.com"]["source"] == "known"
+    assert by_id["good.example.com"]["source"] == "configured"
+    assert by_id["good.example.com"]["configured"] is True
+    assert "known.example.com" not in by_id
 
     images = client.get("/api/registries/good.example.com/images").json()
     assert images["registry"] == "good.example.com" and images["total"] == 2
@@ -1187,8 +1119,8 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
     filtered = client.get("/api/registries/good.example.com/images", params={"q": "qwen"}).json()
     assert filtered["total"] == 2 and filtered["registry"] == "good.example.com"
     assert client.get("/api/registries/good.example.com/images", params={"q": "nope"}).json()["total"] == 0
+    assert client.get("/api/registries/known.example.com/images").json()["total"] == 0
 
-    # registry-scoped refresh through the API only checks that registry
     discovery_calls.clear()
     scoped = client.post("/api/registries/refresh", params={"registry": "good.example.com"})
     assert scoped.status_code == 200
@@ -1202,6 +1134,115 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
 
 
 # ── Bundle timestamps (naive UTC -> aware ISO) ────────────────
+
+
+def test_discover_harbor_projects_repositories_and_artifact_tags(tmp_path, monkeypatch):
+    _base_settings(monkeypatch, tmp_path)
+    host = "harbor.example.com"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raw_path = request.url.raw_path.decode("ascii").split("?", 1)[0]
+        seen.append(raw_path)
+        if raw_path == "/v2/_catalog":
+            # Harbor commonly does not expose a usable registry catalog.
+            return httpx.Response(404, json={"errors": [{"code": "NOT_FOUND"}]})
+        if raw_path == "/api/v2.0/systeminfo":
+            return httpx.Response(200, json={"harbor_version": "v2.10.0", "auth_mode": "db_auth"})
+        if raw_path == "/api/v2.0/projects":
+            page = request.url.params.get("page")
+            if page == "1":
+                return httpx.Response(200, json=[{"name": "library", "project_id": 1}, {"name": "team", "project_id": 2}])
+            return httpx.Response(200, json=[])
+        if raw_path == "/api/v2.0/projects/library/repositories":
+            if request.url.params.get("page") == "1":
+                return httpx.Response(200, json=[{"name": "library/alpine"}, {"name": "library/org/app"}])
+            return httpx.Response(200, json=[])
+        if raw_path == "/api/v2.0/projects/team/repositories":
+            return httpx.Response(200, json=[{"name": "team/vllm-ascend"}])
+        if raw_path == "/api/v2.0/projects/library/repositories/alpine/artifacts":
+            return httpx.Response(
+                200,
+                json=[
+                    {"digest": "sha256:a", "tags": [{"name": "3.20"}, {"name": "latest"}]},
+                    {"digest": "sha256:b", "tags": [{"name": "latest"}, {"name": "bad tag!"}]},
+                ],
+            )
+        if raw_path == "/api/v2.0/projects/library/repositories/org%252Fapp/artifacts":
+            return httpx.Response(200, json=[{"digest": "sha256:c", "tags": [{"name": "v1"}]}])
+        if raw_path == "/api/v2.0/projects/team/repositories/vllm-ascend/artifacts":
+            return httpx.Response(200, json=[{"digest": "sha256:d", "tags": [{"name": "v0.9.2"}]}])
+        return httpx.Response(404, json={})
+
+    result = asyncio.run(registry_catalog.discover_registry(host, transport=httpx.MockTransport(handler)))
+    assert result.errors == []
+    assert result.repositories == ["library/alpine", "library/org/app", "team/vllm-ascend"]
+    assert result.tags == {
+        "library/alpine": ["3.20", "latest"],
+        "library/org/app": ["v1"],
+        "team/vllm-ascend": ["v0.9.2"],
+    }
+    assert result.base_url == "https://harbor.example.com"
+    assert seen[0] == "/v2/_catalog" and "/api/v2.0/systeminfo" in seen
+    assert any(path.endswith("/org%252Fapp/artifacts") for path in seen)
+    assert any(request_path == "/api/v2.0/projects/library/repositories" for request_path in seen)
+
+
+def test_discover_harbor_respects_tag_repository_cap_and_reports_project_errors(tmp_path, monkeypatch):
+    _base_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(settings, "REGISTRY_CATALOG_MAX_TAG_REPOSITORIES", 1)
+    artifact_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raw_path = request.url.raw_path.decode("ascii").split("?", 1)[0]
+        if raw_path == "/v2/_catalog":
+            return httpx.Response(404, json={})
+        if raw_path == "/api/v2.0/systeminfo":
+            return httpx.Response(200, json={"harbor_version": "v2.10.0"})
+        if raw_path == "/api/v2.0/projects":
+            return httpx.Response(200, json=[{"name": "library"}, {"name": "private"}])
+        if raw_path == "/api/v2.0/projects/library/repositories":
+            return httpx.Response(200, json=[{"name": "library/alpine"}, {"name": "library/nginx"}])
+        if raw_path == "/api/v2.0/projects/private/repositories":
+            return httpx.Response(401, json={"errors": [{"code": "UNAUTHORIZED"}]})
+        if raw_path.endswith("/artifacts"):
+            artifact_paths.append(raw_path)
+            return httpx.Response(200, json=[{"tags": [{"name": "latest"}]}])
+        return httpx.Response(404, json={})
+
+    result = asyncio.run(registry_catalog.discover_registry("harbor.example.com", transport=httpx.MockTransport(handler)))
+    assert result.repositories == ["library/alpine", "library/nginx"]
+    assert result.tags == {"library/alpine": ["latest"]}
+    assert len(artifact_paths) == 1
+    assert any(error.get("registry") == "harbor.example.com" and "HTTP 401" in error.get("error", "") for error in result.errors)
+
+
+def test_discover_harbor_uses_basic_credentials_from_auth_file(tmp_path, monkeypatch):
+    _base_settings(monkeypatch, tmp_path)
+    host = "harbor.example.com"
+    _auth_file(tmp_path, monkeypatch, {"auths": {host: {"auth": _b64("robot:secret")}}})
+    authorizations: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        authorizations.append(request.headers.get("authorization", ""))
+        path = request.url.raw_path.decode("ascii").split("?", 1)[0]
+        if path == "/v2/_catalog":
+            return httpx.Response(401, json={})
+        if path == "/api/v2.0/systeminfo":
+            return httpx.Response(200, json={"harbor_version": "v2.10.0"})
+        if path == "/api/v2.0/projects":
+            return httpx.Response(200, json=[{"name": "library"}])
+        if path == "/api/v2.0/projects/library/repositories":
+            return httpx.Response(200, json=[{"name": "library/alpine"}])
+        if path.endswith("/alpine/artifacts"):
+            return httpx.Response(200, json=[{"tags": [{"name": "latest"}]}])
+        return httpx.Response(404, json={})
+
+    result = asyncio.run(registry_catalog.discover_registry(host, transport=httpx.MockTransport(handler)))
+    assert result.errors == []
+    assert result.tags == {"library/alpine": ["latest"]}
+    expected = "Basic " + _b64("robot:secret")
+    assert authorizations and all(value == expected for value in authorizations)
 
 
 def test_bundle_to_dict_marks_naive_utc_and_keeps_aware_offsets():

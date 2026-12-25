@@ -540,6 +540,7 @@ export interface RegistryInfo {
   count: number;
   configured?: boolean;
   source?: 'configured' | 'known' | 'configured+known';
+  tls_verify?: boolean;
 }
 
 export interface RegistryImage {

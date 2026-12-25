@@ -292,89 +292,69 @@ def configured_registries() -> list[str]:
 
 
 def list_registries(db: Session) -> dict[str, Any]:
-    """Configured registries merged with every image entry MirrorX knows about.
+    """List only registries explicitly configured in ``MANAGED_REGISTRIES``.
 
-    ``count`` is the number of unique (registry, repository, tag) entries from
-    task/bundle references and the RegistryImage cache (skopeo + catalog
-    discovery), so a configured registry with no task references becomes
-    non-zero after its catalog has been refreshed.
+    Task/bundle references ("known refs") are deliberately not an inventory:
+    they made the browser noisy and could include arbitrary proxy mirrors.
+    ``count`` only counts catalog-discovered image rows for configured hosts.
     """
-    refs = _known_refs(db)
-    entries: dict[str, set[tuple[str, str, str]]] = {}
-    for ref in refs:
-        registry, repository, tag = split_image_ref(ref)
-        entries.setdefault(_registry_key(registry), set()).add((repository, tag))
+    configured = configured_registries()
+    configured_set = set(configured)
+    entries: dict[str, set[tuple[str, str]]] = {}
     for row in db.query(RegistryImage).all():
-        repository = row.repository or ""
+        if (row.source or "") != "catalog":
+            continue
         registry = _registry_key(row.registry)
-        if not repository or not registry:
+        repository = row.repository or ""
+        if not registry or not repository or registry not in configured_set:
             continue
         entries.setdefault(registry, set()).add((repository, row.tag or "latest"))
-    configured = set(configured_registries())
     items = []
-    for registry in sorted(set(entries) | configured):
-        count = len(entries.get(registry, ()))
-        in_config = registry in configured
+    for registry in sorted(configured_set):
         items.append(
             {
                 "id": registry,
                 "label": registry,
                 "online": True,
-                "count": count,
-                "configured": in_config,
-                "source": "configured+known" if in_config and count else ("configured" if in_config else "known"),
+                "count": len(entries.get(registry, ())),
+                "configured": True,
+                "source": "configured",
+                "tls_verify": not _is_local_registry(registry),
             }
         )
     return {"items": items, "total": len(items)}
 
 
 def list_registry_images(db: Session, registry: str = "", q: str = "") -> dict[str, Any]:
-    """Stable, de-duplicated browser listing from known refs + RegistryImage cache."""
+    """List catalog-discovered images for configured registries only."""
     wanted = _registry_key(registry)
-    refs = _known_refs(db)
+    configured_set = set(configured_registries())
+    if wanted and wanted not in configured_set:
+        return {"items": [], "total": 0, "registry": registry}
     entries: dict[tuple[str, str, str], dict[str, Any]] = {}
-
-    def _entry(reg: str, repo: str, tag: str, source: str) -> dict[str, Any]:
-        key = (reg, repo, tag)
-        entry = entries.get(key)
-        if entry is None:
-            entry = {
-                "id": f"{reg}/{repo}:{tag}",
-                "registry": reg,
-                "repository": repo,
-                "tag": tag,
-                "digest": "",
-                "platforms": [],
-                "size_bytes": 0,
-                "updated_at": "",
-                "source": source,
-                "last_seen_at": "",
-            }
-            entries[key] = entry
-        return entry
-
-    for ref in refs:
-        reg, repo, tag = split_image_ref(ref)
-        reg = _registry_key(reg)
-        if not repo or (wanted and reg != wanted):
-            continue
-        _entry(reg, repo, tag, "known")
-    # Every cached row is an image the browser may show: rows written by the
-    # skopeo known-ref refresh and rows discovered live through /v2/_catalog.
-    # Known-reference entries merge with their cache metadata by the same key.
     for row in db.query(RegistryImage).all():
+        if (row.source or "") != "catalog":
+            continue
         reg = _registry_key(row.registry)
         repo = row.repository or ""
-        if not reg or not repo or (wanted and reg != wanted):
+        tag = row.tag or "latest"
+        if not reg or not repo or reg not in configured_set or (wanted and reg != wanted):
             continue
-        entry = _entry(reg, repo, row.tag or "latest", row.source or "known")
-        entry["digest"] = row.digest or ""
-        entry["platforms"] = _parse_list(row.platforms_json)
-        entry["size_bytes"] = int(row.size_bytes or 0)
-        entry["updated_at"] = row.updated_at or ""
-        entry["last_seen_at"] = _iso_utc(row.last_seen_at) or ""
-        if row.source:
-            entry["source"] = row.source
+        key = (reg, repo, tag)
+        if key in entries:
+            continue
+        entries[key] = {
+            "id": f"{reg}/{repo}:{tag}",
+            "registry": reg,
+            "repository": repo,
+            "tag": tag,
+            "digest": row.digest or "",
+            "platforms": _parse_list(row.platforms_json),
+            "size_bytes": int(row.size_bytes or 0),
+            "updated_at": row.updated_at or "",
+            "source": "catalog",
+            "last_seen_at": _iso_utc(row.last_seen_at) or "",
+        }
     needle = (q or "").strip().lower()
     items = [entry for entry in entries.values() if not needle or needle in f"{entry['registry']}/{entry['repository']}:{entry['tag']}".lower()]
     items.sort(key=lambda item: (item["registry"], item["repository"], item["tag"]))
@@ -390,32 +370,20 @@ def _parse_list(value: Any) -> list:
 
 
 async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, Any]:
-    """Best-effort refresh of the Registry browser cache.
+    """Best-effort live discovery for configured registries only.
 
-    Two independent sources are merged into ``registry_images``:
-
-    1. ``skopeo list-tags`` for repositories referenced by sync tasks or
-       offline bundles (existing behaviour; kept even when catalog fails).
-    2. Live Registry HTTP API v2 discovery for every targeted registry:
-       ``/v2/_catalog`` -> ``/v2/<repository>/tags/list``, stored with
-       ``source="catalog"``. With ``registry`` given only that registry is
-       processed; otherwise all configured registries plus the registries of
-       known references are attempted.
-
-    Catalog failures are recorded per registry / per repository and never
-    remove known references or cache rows. Nothing is deleted from the cache.
+    Only ``MANAGED_REGISTRIES`` hosts are queried. Task/bundle references are
+    never merged into the browser and no skopeo list-tags probing of known
+    references is performed. ``discover_registry`` handles both Registry HTTP
+    API v2 ``/v2/_catalog`` and Harbor's REST API v2.0.
     """
     filter_registry = _registry_key(registry) if registry else ""
-    refs = _known_refs(db)
-    repos: dict[str, str] = {}
-    for ref in refs:
-        reg, repo, _ = split_image_ref(ref)
-        reg = _registry_key(reg)
-        if not reg or not repo:
-            continue
-        if filter_registry and reg != filter_registry:
-            continue
-        repos.setdefault(f"{reg}/{repo}", reg)
+    configured = configured_registries()
+    configured_set = set(configured)
+    if filter_registry:
+        targets = [filter_registry] if filter_registry in configured_set else []
+    else:
+        targets = [host for host in configured if host]
 
     now = _now()
     cached_rows: dict[tuple[str, str, str], RegistryImage] = {}
@@ -438,7 +406,6 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
             db.add(row)
             cached_rows[key] = row
         elif not row.source:
-            # Keep an existing provenance (skopeo/catalog); only fill blanks.
             row.source = source
         row.last_seen_at = now
         if touch_updated:
@@ -447,56 +414,7 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
 
     refreshed = 0
     errors: list[dict[str, str]] = []
-    # A Registry with many known references (e.g. Docker Hub in the main DB)
-    # must not turn one refresh click into hundreds of sequential skopeo
-    # calls. Catalog discovery (below) still covers every repository on
-    # registries that support it; for the others only the newest handful of
-    # known repositories have their tags refreshed per click.
-    max_known_refresh = 8
-    attempted_per_registry: dict[str, int] = {}
-    skipped_known_repositories = 0
-    for repo_ref in repos:
-        reg_key = repos[repo_ref]
-        if attempted_per_registry.get(reg_key, 0) >= max_known_refresh:
-            skipped_known_repositories += 1
-            continue
-        attempted_per_registry[reg_key] = attempted_per_registry.get(reg_key, 0) + 1
-        try:
-            if _is_local_registry(reg_key):
-                # Local registry v2 instances normally serve plain HTTP.
-                tags = await list_tags(repo_ref, tls_verify=False)
-            else:
-                tags = await list_tags(repo_ref)
-        except DiscoveryError as exc:
-            errors.append({"repository": repo_ref, "registry": repos[repo_ref], "error": str(exc)[:300]})
-            continue
-        except Exception as exc:
-            errors.append({"repository": repo_ref, "registry": repos[repo_ref], "error": f"{type(exc).__name__}: {exc}"[:300]})
-            continue
-        reg, repo, _ = split_image_ref(repo_ref)
-        for tag in tags:
-            if not tag:
-                continue
-            if _upsert(reg, repo, str(tag), source="skopeo", touch_updated=False):
-                refreshed += 1
-
-    # ---- Live Registry HTTP API v2 catalog discovery -----------------------
-    # Only managed/configured registries are safe to enumerate: known task
-    # references can point at public search mirrors/proxies (for example
-    # docker.1ms.run) whose /v2/_catalog may expose a huge proxy catalog and
-    # rate-limit aggressive crawling. Non-configured registries still have
-    # their known reference tags refreshed via skopeo below, but no catalog
-    # crawl is attempted for them.
-    configured = configured_registries()
-    configured_set = set(configured)
-    if filter_registry:
-        targets = [filter_registry] if filter_registry in configured_set else []
-    else:
-        targets = [host for host in configured if host]
-
-    # Repositories counted in ``repositories``: every known repository targeted
-    # this run plus every repository enumerated by the catalog.
-    touched_repo_refs = set(repos)
+    touched_repo_refs: set[str] = set()
     registries_checked = 0
     discovered_repositories = 0
     for reg in targets:
@@ -526,5 +444,5 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
         "repositories": len(touched_repo_refs),
         "registries_checked": registries_checked,
         "discovered_repositories": discovered_repositories,
-        "skipped_known_repositories": skipped_known_repositories,
+        "skipped_known_repositories": 0,
     }

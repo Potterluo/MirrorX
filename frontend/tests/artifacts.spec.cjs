@@ -119,7 +119,8 @@ async function mockApi(page) {
       state.registryRefreshed = true;
       return json({ refreshed: 2, repositories: 2, registries_checked: 1, discovered_repositories: 1, errors: [] });
     }
-    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: state.registryRefreshed ? 3 : 2, configured: true, source: "configured+known" }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured" }], total: 2 });
+    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: state.registryRefreshed ? 3 : 2, configured: true, source: "configured", tls_verify: true }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured", tls_verify: true }], total: 2 });
+    if (path === "/api/registries/harbor.example.com/images" && method === "GET") return json({ items: [], total: 0, registry: "harbor.example.com" });
     if (path === "/api/registries/quay.io/images" && method === "GET") return json({ items: [{ id: "quay.io/ascend/vllm-ascend:v0.9.2", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.2", digest: "", platforms: [], size_bytes: 0, updated_at: "" }, ...(state.registryRefreshed ? [{ id: "quay.io/ascend/new-repo:latest", registry: "quay.io", repository: "ascend/new-repo", tag: "latest", digest: "", platforms: [], size_bytes: 0, updated_at: "" }] : [])], total: state.registryRefreshed ? 2 : 1, registry: "quay.io" });
     if (path === "/api/images/bundles/11" && method === "DELETE") return json({ ok: true });
     return json({ detail: `Not mocked: ${method} ${path}` }, 404);
@@ -241,6 +242,21 @@ test.describe("MirrorX artifact console", () => {
     expect(created.body.target_image).toBe("harbor.local/demo/vllm-ascend:v0.9.2");
     expect(created.body.task_type).toBe("once");
     await expect(syncDialog).toBeHidden();
+
+    const row = page.locator("table.ledger tbody tr").filter({ hasText: "ascend/vllm-ascend" });
+    await row.getByRole("button", { name: "导出离线包", exact: true }).click();
+    const exportDialog = page.getByRole("dialog", { name: "导出离线镜像包" });
+    await expect(exportDialog).toBeVisible();
+    await expect(exportDialog.getByText("quay.io/ascend/vllm-ascend:v0.9.2", { exact: true })).toBeVisible();
+    await exportDialog.getByRole("button", { name: "开始导出", exact: true }).click();
+    await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/images/bundles/export" && req.body.source_image === "quay.io/ascend/vllm-ascend:v0.9.2")).toBe(true);
+    const registryExport = state.requests.filter((req) => req.method === "POST" && req.path === "/api/images/bundles/export").pop();
+    expect(registryExport.body.platform).toBeNull();
+    expect(registryExport.body.tls_verify).toBe(true);
+    await expect(exportDialog).toBeHidden();
+    await expect(page.getByText(/已创建离线导出任务 #901（quay\.io/)).toBeVisible();
+    await page.getByRole("button", { name: "前往本地镜像包下载", exact: true }).click();
+    await expect(page).toHaveURL(/#\/images\/local$/);
   });
 
   test("one failing hot board does not hide the other platform", async ({ page }) => {
@@ -339,7 +355,8 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText("IMAGE_STORE_PATH · /data/image-store").first()).toBeVisible();
     await page.getByRole("tab", { name: "Registry 浏览" }).click();
     await expect(page.getByText(/MANAGED_REGISTRIES/).first()).toBeVisible();
-    await expect(page.getByText("配置 + 引用").first()).toBeVisible();
+    await expect(page.getByText("受管", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("仅受管配置", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
     await expect(page.locator("footer")).toBeVisible();
   });

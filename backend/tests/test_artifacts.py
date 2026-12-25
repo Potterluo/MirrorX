@@ -15,7 +15,7 @@ from app.features.models import operations as model_ops
 from app.features.models import service as model_service
 from app.features.models import tokens
 from app.features.models.integrity import MANIFEST_NAME, read_manifest
-from app.features.models.orm import ImageBundle, ModelAsset
+from app.features.models.orm import ImageBundle, ModelAsset, RegistryImage
 from app.features.models.schemas import ModelBindRequest, ModelVerifyRequest
 from app.features.tasks.models import SyncTask
 from app.execution import OperationContext
@@ -197,11 +197,13 @@ class FakeCtx:
 
 
 def test_offline_image_bundle_export_writes_oci_tar_sidecar(db_session, model_root, monkeypatch):
-    # A reference in an existing task feeds both the registry browser and bundle export.
+    # The Registry browser only lists configured hosts and catalog-discovered rows.
+    monkeypatch.setattr(settings, "MANAGED_REGISTRIES", "quay.io,harbor.local")
     db_session.add(SyncTask(source_image="quay.io/ascend/vllm-ascend:v0.9.2", target_image="harbor.local/ascend/vllm-ascend:v0.9.2", schedule="", task_type="once", status="active", last_status="success"))
+    db_session.add(RegistryImage(registry="quay.io", repository="ascend/vllm-ascend", tag="v0.9.2", source="catalog"))
     db_session.commit()
     registries = image_service.list_registries(db_session)
-    assert registries["items"][0]["id"] == "harbor.local"
+    assert [item["id"] for item in registries["items"]] == ["harbor.local", "quay.io"]
     images = image_service.list_registry_images(db_session, registry="quay.io")
     assert images["total"] == 1 and images["items"][0]["repository"] == "ascend/vllm-ascend"
 
