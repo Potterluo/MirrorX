@@ -1,5 +1,5 @@
 /** Image artifact management: offline export bundles and read-only registry browser. */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -65,17 +65,12 @@ function groupRegistryImages(images: RegistryImage[]): RegistryRepoGroup[] {
 }
 
 function RegistryRepoTable({
-  images,
-  expandedRepos,
-  onToggleRepo,
-  onExport,
+  groups,
+  onOpenRepo,
 }: {
-  images: RegistryImage[];
-  expandedRepos: Set<string>;
-  onToggleRepo: (repository: string) => void;
-  onExport: (image: RegistryImage) => void;
+  groups: RegistryRepoGroup[];
+  onOpenRepo: (repository: string) => void;
 }) {
-  const groups = useMemo(() => groupRegistryImages(images), [images]);
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left">
@@ -89,86 +84,49 @@ function RegistryRepoTable({
         </thead>
         <tbody>
           {groups.map((group) => {
-            const open = expandedRepos.has(group.repository);
             const latest = group.images
               .map((image) => image.last_seen_at || image.updated_at || '')
               .filter(Boolean)
               .sort()
               .pop();
             return (
-              <Fragment key={group.repository}>
-                <tr
-                  data-registry-repo={group.repository}
-                  tabIndex={0}
-                  aria-expanded={open}
-                  onClick={() => onToggleRepo(group.repository)}
-                  onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget) return;
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      onToggleRepo(group.repository);
-                    }
-                  }}
-                  className="cursor-pointer border-t border-border/60 outline-none transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/50"
-                >
-                  <td className="px-3 py-2.5">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
-                        <PackageIcon className="size-3.5" />
-                      </span>
-                      <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-foreground" title={group.repository}>{group.repository}</span>
-                    </div>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11px] font-medium text-muted-foreground">{group.images.length} 个标签</span>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-[11px] text-muted-foreground">{latest ? formatRelative(latest) : '—'}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                      onClick={(event) => { event.stopPropagation(); onToggleRepo(group.repository); }}
-                    >
-                      <span>{open ? '收起' : '展开'}</span>
-                      <ChevronRightIcon className={`size-3.5 transition-transform ${open ? 'rotate-90' : ''}`} />
-                    </button>
-                  </td>
-                </tr>
-                {open ? (
-                  <tr className="border-t border-border/50">
-                    <td colSpan={4} className="bg-secondary/20 px-3 py-2.5">
-                      <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
-                        {group.images.map((image) => (
-                          <div key={image.id} data-registry-tag={image.tag} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-3 py-2 last:border-b-0">
-                            <span className="tag-chip is-hot">{image.tag}</span>
-                            {image.digest ? (
-                              <span className="min-w-0 truncate font-mono text-[10.5px] text-muted-foreground" title={image.digest}>
-                                {image.digest.length > 24 ? `${image.digest.slice(0, 24)}…` : image.digest}
-                              </span>
-                            ) : null}
-                            {image.platforms.length ? (
-                              <span className="inline-flex flex-wrap gap-1">
-                                {image.platforms.map((platform) => (
-                                  <span key={platform} className="platform">{platform.replace('linux/', '')}</span>
-                                ))}
-                              </span>
-                            ) : null}
-                            {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
-                            {image.last_seen_at || image.updated_at ? (
-                              <span className="text-[10.5px] text-muted-foreground">更新于 {formatRelative(image.last_seen_at || image.updated_at)}</span>
-                            ) : null}
-                            <span className="ml-auto">
-                              <Button type="button" size="xs" variant="outline" onClick={() => onExport(image)}>
-                                <DownloadIcon size={11} />导出离线包
-                              </Button>
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
+              <tr
+                key={group.repository}
+                data-registry-repo={group.repository}
+                tabIndex={0}
+                onClick={() => onOpenRepo(group.repository)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpenRepo(group.repository);
+                  }
+                }}
+                className="cursor-pointer border-t border-border/60 outline-none transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/50"
+              >
+                <td className="px-3 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                      <PackageIcon className="size-3.5" />
+                    </span>
+                    <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-foreground" title={group.repository}>{group.repository}</span>
+                  </div>
+                </td>
+                <td className="whitespace-nowrap px-3 py-2.5">
+                  <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11px] font-medium text-muted-foreground">{group.images.length} 个标签</span>
+                </td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-[11px] text-muted-foreground">{latest ? formatRelative(latest) : '—'}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    onClick={(event) => { event.stopPropagation(); onOpenRepo(group.repository); }}
+                  >
+                    <span>查看</span>
+                    <ChevronRightIcon className="size-3.5" />
+                  </button>
+                </td>
+              </tr>
             );
           })}
         </tbody>
@@ -270,7 +228,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   const [registryError, setRegistryError] = useState('');
   const [refreshingRegistry, setRefreshingRegistry] = useState(false);
   const [registryNotice, setRegistryNotice] = useState('');
-  const [expandedRepos, setExpandedRepos] = useState<Set<string>>(new Set());
+  const [selectedRegistryRepo, setSelectedRegistryRepo] = useState<string | null>(null);
   const [exportTarget, setExportTarget] = useState<RegistryImage | null>(null);
   const [exportPlatform, setExportPlatform] = useState('__all__');
   const [exportingRegistryImage, setExportingRegistryImage] = useState(false);
@@ -343,7 +301,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   // These dialogs/drawer are local to ImagesPage; App's global Escape handler
   // skips keys inside [role="dialog"], so close the topmost local overlay here.
   useEffect(() => {
-    if (!syncInitial && !selectedBundle && !exportTarget) return;
+    if (!syncInitial && !selectedBundle && !exportTarget && !selectedRegistryRepo) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
@@ -355,11 +313,15 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
         if (!exportingRegistryImage) setExportTarget(null);
         return;
       }
+      if (selectedRegistryRepo) {
+        setSelectedRegistryRepo(null);
+        return;
+      }
       setSelectedBundle(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [syncInitial, selectedBundle, exportTarget, exportingRegistryImage]);
+  }, [syncInitial, selectedBundle, exportTarget, exportingRegistryImage, selectedRegistryRepo]);
 
   const refreshRegistryCache = async () => {
     setRefreshingRegistry(true);
@@ -412,6 +374,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       setReloadTick((value) => value + 1);
       setLastRegistryExport({ taskId: result.task.id, source });
       setExportTarget(null);
+      setSelectedRegistryRepo(null);
       setExportPlatform('__all__');
       toast.success(`已创建离线导出任务 #${result.task.id}，完成后可在本地镜像包下载。`);
     } catch (error) {
@@ -421,14 +384,14 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
     }
   };
 
-  const toggleExpandedRepo = (path: string) => {
-    setExpandedRepos((current) => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  };
+  const registryRepoGroups = useMemo(() => groupRegistryImages(registryImages), [registryImages]);
+  const selectedRegistryRepoGroup = registryRepoGroups.find((group) => group.repository === selectedRegistryRepo) ?? null;
+
+  useEffect(() => {
+    if (selectedRegistryRepo && !registryRepoGroups.some((group) => group.repository === selectedRegistryRepo)) {
+      setSelectedRegistryRepo(null);
+    }
+  }, [registryRepoGroups, selectedRegistryRepo]);
 
   return (
     <div className="view">
@@ -555,7 +518,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                     key={item.id}
                     type="button"
                     className={`registry-item ${registry === item.id ? 'is-active' : ''}`}
-                    onClick={() => { if (item.id !== registry) { setRegistry(item.id); setRegistryImages([]); setExpandedRepos(new Set()); } }}
+                    onClick={() => { if (item.id !== registry) { setRegistry(item.id); setRegistryImages([]); setSelectedRegistryRepo(null); } }}
                   >
                     <span className="dot" />
                     <span className="registry-item-name">{item.label}</span>
@@ -575,10 +538,8 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                     <div className="p-2">
                       <RegistryRepoTable
                         key={registry}
-                        images={registryImages}
-                        expandedRepos={expandedRepos}
-                        onToggleRepo={toggleExpandedRepo}
-                        onExport={(image) => { setExportPlatform('__all__'); setExportTarget(image); }}
+                        groups={registryRepoGroups}
+                        onOpenRepo={setSelectedRegistryRepo}
                       />
                     </div>
                   </div>
@@ -594,6 +555,75 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
           )}
         </div>
       )}
+
+      {selectedRegistryRepoGroup ? (
+        <div
+          className="drawer-backdrop"
+          onClick={(event) => { if (event.target === event.currentTarget) setSelectedRegistryRepo(null); }}
+        >
+          <aside className="drawer" role="dialog" aria-modal="true" aria-label="仓库详情">
+            <div className="drawer-top">
+              <div className="drawer-overline">REGISTRY<i /><span className="muted">仓库详情</span></div>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭仓库详情" onClick={() => setSelectedRegistryRepo(null)}>
+                <XIcon size={17} />
+              </Button>
+            </div>
+            <div className="drawer-scroll">
+              <div className="drawer-hero">
+                <span className="model-mark xl" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>
+                  <PackageIcon size={25} />
+                </span>
+                <div className="drawer-hero-copy">
+                  <div className="drawer-overline">
+                    <span className="chip chip-blue"><ServerIcon size={11} />{registry}</span>
+                  </div>
+                  <h2 style={{ wordBreak: 'break-all' }}>{selectedRegistryRepoGroup.repository}</h2>
+                  <p className="sub">{selectedRegistryRepoGroup.images.length} 个标签</p>
+                </div>
+              </div>
+              <div className="drawer-section">
+                <div className="section-head">
+                  <h3>标签</h3>
+                  <span className="meta">{selectedRegistryRepoGroup.images.length} 个</span>
+                </div>
+                <div className="space-y-2">
+                  {selectedRegistryRepoGroup.images.map((image) => (
+                    <div key={image.id} data-registry-tag={image.tag} className="rounded-lg border border-border/70 bg-background/60 p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="tag-chip is-hot">{image.tag}</span>
+                        {image.platforms.length ? (
+                          <span className="inline-flex flex-wrap gap-1">
+                            {image.platforms.map((platform) => (
+                              <span key={platform} className="platform">{platform.replace('linux/', '')}</span>
+                            ))}
+                          </span>
+                        ) : null}
+                        {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
+                        <span className="ml-auto">
+                          <Button type="button" size="xs" variant="outline" onClick={() => { setExportPlatform('__all__'); setExportTarget(image); }}>
+                            <DownloadIcon size={11} />导出离线包
+                          </Button>
+                        </span>
+                      </div>
+                      {image.digest || image.last_seen_at || image.updated_at ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                          {image.digest ? <span className="min-w-0 break-all font-mono text-[10.5px]" title={image.digest}>{image.digest}</span> : null}
+                          {image.last_seen_at || image.updated_at ? (
+                            <span>更新于 {formatRelative(image.last_seen_at || image.updated_at)}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="drawer-footer justify-end">
+              <Button type="button" onClick={() => setSelectedRegistryRepo(null)}>关闭</Button>
+            </div>
+          </aside>
+        </div>
+      ) : null}
 
       {selectedBundle ? (
         <div className="drawer-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSelectedBundle(null); }}>

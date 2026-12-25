@@ -263,9 +263,13 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText("ascend/vllm-ascend", { exact: true })).toHaveCount(1);
     await expect(page.getByText("2 个仓库 · 3 个标签", { exact: true })).toBeVisible();
     await page.locator("[data-registry-repo='ascend/vllm-ascend']").click();
-    await expect(page.locator("[data-registry-tag='v0.9.2']")).toContainText("amd64");
-    await expect(page.locator("[data-registry-tag='v0.9.2']")).toContainText(/sha256:a+…/);
-    await expect(page.locator("[data-registry-tag='v0.9.1']")).toBeVisible();
+    const repoDrawer = page.getByRole("dialog", { name: "仓库详情" });
+    await expect(repoDrawer).toBeVisible();
+    await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText("amd64");
+    await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText(/sha256:a{20,}/);
+    await expect(repoDrawer.locator("[data-registry-tag='v0.9.1']")).toBeVisible();
+    await repoDrawer.getByRole("button", { name: "关闭仓库详情" }).click();
+    await expect(repoDrawer).toBeHidden();
 
     await page.getByRole("button", { name: "刷新目录", exact: true }).click();
     await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/registries/refresh")).toBe(true);
@@ -273,9 +277,11 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText(/已隐藏 1 个缓存仓库/)).toBeVisible();
     await expect(page.locator("[data-registry-repo='ascend/new-repo']")).toBeVisible();
     await expect(page.getByText("3 个仓库 · 4 个标签", { exact: true })).toBeVisible();
-    await expect(page.locator("[data-registry-tag='v0.9.2']")).toBeVisible();
+    await page.locator("[data-registry-repo='ascend/vllm-ascend']").click();
+    await expect(repoDrawer).toBeVisible();
+    await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toBeVisible();
 
-    await page.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "导出离线包", exact: true }).click();
+    await repoDrawer.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "导出离线包", exact: true }).click();
     const exportDialog = page.getByRole("dialog", { name: "导出离线镜像包" });
     await expect(exportDialog).toBeVisible();
     await expect(exportDialog.getByText("quay.io/ascend/vllm-ascend:v0.9.2", { exact: true })).toBeVisible();
