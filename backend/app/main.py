@@ -339,6 +339,23 @@ async def generic_exception_handler(request: Request, exc: Exception):
     """Handle unexpected errors with safe generic response."""
     request_id = getattr(request.state, "request_id", request.headers.get("X-Request-ID", ""))
     logging.exception("Unexpected error: %s", exc)
+    from sqlalchemy.exc import OperationalError
+
+    if isinstance(exc, OperationalError):
+        message = "数据库暂时无法访问或正忙，请稍后重试。"
+        if "locked" in str(exc).lower():
+            message = "数据库正忙，请稍后重试。"
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": "DATABASE_UNAVAILABLE",
+                    "message": f"{message}如持续出现，请检查 DB_PATH 所在存储卷、磁盘空间或迁移到 Docker 原生卷。",
+                },
+                "request_id": request_id,
+            },
+            headers={"X-Request-ID": request_id, "Retry-After": "3"},
+        )
     return JSONResponse(
         status_code=500,
         content={
