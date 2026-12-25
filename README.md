@@ -52,6 +52,8 @@ docker run -d --name mirrorx -p 8080:80 \
 **Kubernetes**：`kubectl apply -f k8s/allinone-deployment.yaml`（单副本 + `Recreate`，
 SQLite 单写者约束，hostPath 数据持久化；不要水平扩容）
 
+> **SQLite 存储卷注意**：SQLite WAL 数据库必须放在容器可写的 Linux 文件系统 / Docker 命名卷上，不要放在 Windows 或 macOS 的宿主机 bind mount 上（WAL 的 `-shm` 文件/字节锁在共享文件系统上可能间歇性报 `unable to open database file`，表现为任务列表、Registry、模型库随机 500）。本机部署使用 `-v mirrorx-db:/app/db -e DB_PATH=/app/db/sync.db`；`backend/data` 的宿主机 bind mount 只放镜像包文件、模型文件和备份。迁移/备份时先停容器再复制 `/app/db/sync.db`（可用 `docker cp mirrorx:/app/db/sync.db ...`），或使用 `sqlite3 .backup`。
+
 ## API 与 Agent 快速开始
 
 All-in-one 示例中服务源为 `http://localhost:8080`；直接启动后端开发服务器时改用
