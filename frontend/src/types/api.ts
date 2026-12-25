@@ -552,6 +552,7 @@ export interface RegistryImage {
   platforms: string[];
   size_bytes: number;
   updated_at: string;
+  last_seen_at?: string;
 }
 
 export interface RegistryImageListResponse {

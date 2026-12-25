@@ -177,6 +177,9 @@ function RegistryTree({
                   </span>
                 ) : null}
                 {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
+                {image.last_seen_at || image.updated_at ? (
+                  <span className="text-[10.5px] text-muted-foreground">更新于 {formatRelative(image.last_seen_at || image.updated_at)}</span>
+                ) : null}
                 <span className="ml-auto">
                   <Button type="button" size="xs" variant="outline" onClick={() => onExport(image)}>
                     <DownloadIcon size={11} />导出离线包
