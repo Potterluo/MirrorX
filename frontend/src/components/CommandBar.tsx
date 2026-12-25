@@ -100,19 +100,21 @@ export function CommandBar({
             aria-label="主导航"
           >
             {NAV_ITEMS.map(([key, label]) => (
-              <button
+              <Button
                 key={key}
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => onNavigate?.(key)}
                 aria-current={activePage === key ? 'page' : undefined}
-                className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                className={`h-7 rounded-md px-2.5 text-xs font-medium shadow-none ${
                   activePage === key
                     ? 'bg-primary/10 text-primary'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
                 {label}
-              </button>
+              </Button>
             ))}
           </nav>
         ) : null}

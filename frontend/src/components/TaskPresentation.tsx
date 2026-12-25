@@ -169,18 +169,7 @@ export function TaskKindBadge({
   if (label === null) {
     return <TaskTypeBadge taskType={task.task_type} isChild={!!task.parent_id} variant={variant} />;
   }
-  if (variant === 'tag') {
-    return (
-      <span className="inline-flex items-center whitespace-nowrap rounded-sm border border-input px-2 py-px text-xs font-normal text-muted-foreground">
-        {label}
-      </span>
-    );
-  }
-  return (
-    <span className="truncate text-xs font-normal text-muted-foreground" title={label}>
-      {label}
-    </span>
-  );
+  return <TaskTypeBadge taskType={task.task_type} isChild={!!task.parent_id} variant={variant} label={label} />;
 }
 
 function fmtAmount(value: number): string {

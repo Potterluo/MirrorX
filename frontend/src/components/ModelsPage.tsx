@@ -25,6 +25,7 @@ import { ModelDownloadDialog, type ModelDownloadInitial } from '@/components/Mod
 import type { ModelSearchProvider } from '@/components/ModelSourceSelect';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -32,6 +33,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
   DiscoveryLeaderboardResponse,
   DiscoveryModel,
@@ -569,17 +573,19 @@ export function ModelsPage({
           ) : null}
         </div>
       </div>
-      <div className="subtabs" role="tablist" aria-label="模型视图">
-        <button type="button" role="tab" aria-selected={tab === 'search'} className={`subtab ${tab === 'search' ? 'is-active' : ''}`} onClick={() => onTabChange('search')}>
-          在线搜索 <span className="subtab-count">{searchResult?.items.length ?? 0}</span>
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'hot'} className={`subtab ${tab === 'hot' ? 'is-active' : ''}`} onClick={() => onTabChange('hot')}>
-          热榜 <span className="subtab-count">{hotTotalLoaded}</span>
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'library'} className={`subtab ${tab === 'library' ? 'is-active' : ''}`} onClick={() => onTabChange('library')}>
-          本地模型库 <span className="subtab-count">{stats?.models ?? 0}</span>
-        </button>
-      </div>
+      <Tabs value={tab} onValueChange={(value) => onTabChange(value as ModelsTab)} className="gap-0">
+        <TabsList className="subtabs h-auto w-fit justify-start rounded-none bg-transparent p-0" aria-label="模型视图">
+          <TabsTrigger value="search" className={`subtab ${tab === 'search' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>
+            在线搜索 <span className="subtab-count">{searchResult?.items.length ?? 0}</span>
+          </TabsTrigger>
+          <TabsTrigger value="hot" className={`subtab ${tab === 'hot' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>
+            热榜 <span className="subtab-count">{hotTotalLoaded}</span>
+          </TabsTrigger>
+          <TabsTrigger value="library" className={`subtab ${tab === 'library' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>
+            本地模型库 <span className="subtab-count">{stats?.models ?? 0}</span>
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {tab === 'search' ? (
         <div>
@@ -645,9 +651,9 @@ export function ModelsPage({
             <div className="discovery-meta">
               <span>Hugging Face 近 7 天 Trending · ModelScope 官方趋势</span>
               {hotQuery ? <span className="text-muted-foreground">· 本地筛选「{hotQuery}」：{hotFilteredCount} / {hotTotalLoaded} 条</span> : null}
-              <button type="button" className="btn btn-secondary btn-sm" disabled={hotLoading} onClick={() => setHotTick((value) => value + 1)}>
+              <Button type="button" variant="outline" size="sm" disabled={hotLoading} onClick={() => setHotTick((value) => value + 1)}>
                 <RefreshCwIcon size={13} className={hotLoading ? 'spin' : ''} />刷新热榜
-              </button>
+              </Button>
             </div>
           </div>
           {hotError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{hotError}</span></div> : null}
@@ -719,9 +725,9 @@ export function ModelsPage({
               </SelectContent>
             </Select>
             <span style={{ flex: 1 }} />
-            <button type="button" className="btn btn-secondary btn-sm" disabled={listLoading} onClick={() => void refreshLibrary()}>
+            <Button type="button" variant="outline" size="sm" disabled={listLoading} onClick={() => void refreshLibrary()}>
               <RefreshCwIcon size={13} className={listLoading ? 'spin' : ''} />刷新索引
-            </button>
+            </Button>
           </div>
           {listError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{listError}</span></div> : null}
           {listLoading && models.length === 0 ? (
@@ -729,14 +735,14 @@ export function ModelsPage({
           ) : models.length ? (
             <>
               <div className="table-wrap">
-                <table className="ledger models-ledger" style={{ minWidth: 1040 }}>
-                  <thead><tr><th>模型</th><th>类型 / 标签</th><th>体积</th><th>文件</th><th>上游状态</th><th>最近更新</th><th style={{ width: 34 }} /></tr></thead>
-                  <tbody>
+                <Table className="ledger models-ledger" style={{ minWidth: 1040 }}>
+                  <TableHeader><TableRow><TableHead>模型</TableHead><TableHead>类型 / 标签</TableHead><TableHead>体积</TableHead><TableHead>文件</TableHead><TableHead>上游状态</TableHead><TableHead>最近更新</TableHead><TableHead style={{ width: 34 }} /></TableRow></TableHeader>
+                  <TableBody>
                     {models.map((model) => {
                       const meta = modelStatusMeta(model.status);
                       return (
-                        <tr key={model.id} data-open="model" style={{ cursor: 'pointer' }} onClick={() => setSelectedId(model.id)}>
-                          <td>
+                        <TableRow key={model.id} data-open="model" style={{ cursor: 'pointer' }} onClick={() => setSelectedId(model.id)}>
+                          <TableCell>
                             <div className="col-model">
                               <ModelMark name={model.name} family={model.family} orgCandidates={[model.manifest?.repo_id, model.name, directoryNameOf(model.path)]} />
                               <div className="model-copy">
@@ -744,30 +750,30 @@ export function ModelsPage({
                                 <div className="model-repo">{model.family} · {model.manifest?.repo_id || model.path}</div>
                               </div>
                             </div>
-                          </td>
-                          <td>
+                          </TableCell>
+                          <TableCell>
                             <div className="tags-cell">
                               <span className="chip chip-blue">{model.kind_label}</span>
                               {model.formats.slice(0, 3).map((format) => <span key={format} className="chip chip-outline">{format}</span>)}
                             </div>
-                          </td>
-                          <td className="mono-nowrap">{formatBytes(model.size_bytes)}</td>
-                          <td className="mono-nowrap">{model.file_count}<span className="faint"> 个</span></td>
-                          <td><span className={`status ${meta.cls} ${model.status === 'verifying' ? 'is-running' : ''}`}>{meta.label}</span></td>
-                          <td className="dim-cell">{formatRelative(model.modified_at)}</td>
-                          <td><ChevronDownIcon size={13} className="muted" /></td>
-                        </tr>
+                          </TableCell>
+                          <TableCell className="mono-nowrap">{formatBytes(model.size_bytes)}</TableCell>
+                          <TableCell className="mono-nowrap">{model.file_count}<span className="faint"> 个</span></TableCell>
+                          <TableCell><span className={`status ${meta.cls} ${model.status === 'verifying' ? 'is-running' : ''}`}>{meta.label}</span></TableCell>
+                          <TableCell className="dim-cell">{formatRelative(model.modified_at)}</TableCell>
+                          <TableCell><ChevronDownIcon size={13} className="muted" /></TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
               <div className="toolbar" style={{ paddingTop: 10 }}>
                 <span className="toolbar-label">共 {listMeta?.total ?? models.length} 个模型</span>
                 <span style={{ flex: 1 }} />
-                <button type="button" className="btn btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</button>
+                <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</Button>
                 <span className="mono-nowrap">{page} / {listMeta?.pages ?? 1}</span>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={page >= (listMeta?.pages ?? 1)} onClick={() => setPage((value) => value + 1)}>下一页</button>
+                <Button type="button" variant="outline" size="sm" disabled={page >= (listMeta?.pages ?? 1)} onClick={() => setPage((value) => value + 1)}>下一页</Button>
               </div>
             </>
           ) : listError ? null : (
@@ -781,11 +787,12 @@ export function ModelsPage({
       )}
 
       {selectedId ? (
-        <div className="drawer-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeDrawer(); }}>
-          <aside className="drawer" role="dialog" aria-modal="true" aria-label="模型详情">
+        <Sheet open onOpenChange={(next) => { if (!next) closeDrawer(); }}>
+          <SheetContent aria-label="模型详情" showCloseButton={false}>
+            <SheetTitle className="sr-only">模型详情</SheetTitle>
             <div className="drawer-top">
               <div className="drawer-overline">MODEL DETAIL<i /><span className="muted">资产详情</span></div>
-              <button type="button" className="icon-btn" aria-label="关闭详情" onClick={closeDrawer}><XIcon size={17} /></button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭详情" onClick={closeDrawer}><XIcon size={17} /></Button>
             </div>
             <div className="drawer-scroll">
               {detailError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{detailError}</span></div> : null}
@@ -812,7 +819,7 @@ export function ModelsPage({
                     <div><strong>只读模型文件</strong><span>MirrorX 不会修改、移动或删除模型文件；仅可能写入隐藏校验清单 <code>.mirrorx-integrity.json</code>。</span></div>
                   </div>
                   <div className="path-block">
-                    <div className="path-head"><span>模型完整路径</span><button type="button" onClick={() => { void navigator.clipboard?.writeText(detail.path); toast.success('已复制完整路径'); }}><CopyIcon size={11} />复制</button></div>
+                    <div className="path-head"><span>模型完整路径</span><Button type="button" variant="ghost" size="xs" className="h-auto px-1.5 py-0.5 text-[11px]" onClick={() => { void navigator.clipboard?.writeText(detail.path); toast.success('已复制完整路径'); }}><CopyIcon size={11} />复制</Button></div>
                     <code>{detail.path}</code>
                   </div>
 
@@ -833,7 +840,7 @@ export function ModelsPage({
                             <label>模型来源</label>
                             <div className="segmented provider-picker" style={{ display: 'flex', width: '100%' }}>
                               {PROVIDER_ORDER.map((item) => (
-                                <button key={item} type="button" className={bindForm.provider === item ? 'is-active' : ''} onClick={() => {
+                                <Button key={item} type="button" variant="outline" size="sm" className={`flex-1 ${bindForm.provider === item ? 'border-primary bg-primary/10 text-primary' : ''}`} onClick={() => {
                                   const previousDefault = DEFAULT_REVISION(bindForm.provider);
                                   setBindForm((form) => ({
                                     ...form,
@@ -842,30 +849,30 @@ export function ModelsPage({
                                   }));
                                 }}>
                                   <img src={providerIcon(item)} alt="" />{providerLabel(item)}
-                                </button>
+                                </Button>
                               ))}
                             </div>
                           </div>
                           <div className="field">
                             <label htmlFor="bind-repo">上游仓库 ID</label>
-                            <input id="bind-repo" type="text" value={bindForm.repo_id} placeholder="owner/repository" autoComplete="off" spellCheck={false} onChange={(event) => setBindForm((form) => ({ ...form, repo_id: event.target.value }))} />
+                            <Input id="bind-repo" type="text" value={bindForm.repo_id} placeholder="owner/repository" autoComplete="off" spellCheck={false} onChange={(event) => setBindForm((form) => ({ ...form, repo_id: event.target.value }))} />
                           </div>
                           <div className="field">
                             <label htmlFor="bind-revision">版本 / 分支</label>
-                            <input id="bind-revision" type="text" value={bindForm.revision || ''} placeholder={DEFAULT_REVISION(bindForm.provider)} autoComplete="off" spellCheck={false} onChange={(event) => setBindForm((form) => ({ ...form, revision: event.target.value }))} />
+                            <Input id="bind-revision" type="text" value={bindForm.revision || ''} placeholder={DEFAULT_REVISION(bindForm.provider)} autoComplete="off" spellCheck={false} onChange={(event) => setBindForm((form) => ({ ...form, revision: event.target.value }))} />
                           </div>
                           <div className="field" style={{ gridColumn: '1 / -1' }}>
                             <label htmlFor="bind-token">访问令牌（可选）</label>
-                            <input id="bind-token" type="password" value={bindForm.token || ''} placeholder="仅用于受限 / 需授权仓库，不保存" autoComplete="new-password" spellCheck={false} onChange={(event) => setBindForm((form) => ({ ...form, token: event.target.value }))} />
+                            <Input id="bind-token" type="password" value={bindForm.token || ''} placeholder="仅用于受限 / 需授权仓库，不保存" autoComplete="new-password" spellCheck={false} onChange={(event) => setBindForm((form) => ({ ...form, token: event.target.value }))} />
                           </div>
                         </div>
                         {bindError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{bindError}</span></div> : null}
                         <div className="actions-row">
-                          <button type="submit" className="btn btn-primary" disabled={binding}>
+                          <Button type="submit" size="sm" disabled={binding}>
                             {binding ? <LoaderCircleIcon size={13} className="spin" /> : <ShieldCheckIcon size={13} />}
                             {binding ? '正在写入并校验…' : integrity?.bound ? '保存绑定并校验' : '绑定上游并校验'}
-                          </button>
-                          <button type="button" className="btn btn-secondary" disabled={binding} onClick={() => { setBindOpen(false); setBindError(''); }}>取消</button>
+                          </Button>
+                          <Button type="button" variant="outline" size="sm" disabled={binding} onClick={() => { setBindOpen(false); setBindError(''); }}>取消</Button>
                         </div>
                       </form>
                     ) : integrity?.bound && integrity.manifest ? (
@@ -876,7 +883,7 @@ export function ModelsPage({
                             <div className="provider-repo" title={integrity.manifest.repo_id}>{integrity.manifest.repo_id}</div>
                             <div className="provider-meta">{providerLabel(integrity.manifest.provider)} · {integrity.manifest.revision} @ {shortHash(integrity.manifest.commit)}</div>
                           </div>
-                          <button type="button" className="rebind-link" onClick={() => openBind(true)}>重新绑定</button>
+                          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => openBind(true)}>重新绑定</Button>
                         </div>
                         <div className="facts-row">
                           <span>清单 {integrity.manifest.file_count ?? '—'} 个文件 · {formatBytes(integrity.manifest.total_bytes)}</span>
@@ -923,10 +930,10 @@ export function ModelsPage({
                           <p className="ok-line" style={{ color: 'var(--muted)' }}><InfoIcon size={13} />尚未校验。点击下方按钮开始与上游比对本地文件。</p>
                         )}
                         <div className="actions-row">
-                          <button type="button" className="btn btn-primary" disabled={activeVerifying} onClick={() => void verify()}>
+                          <Button type="button" size="sm" disabled={activeVerifying} onClick={() => void verify()}>
                             {activeVerifying ? <LoaderCircleIcon size={13} className="spin" /> : <ShieldCheckIcon size={13} />}
                             {activeVerifying ? '正在校验…' : lastCheck ? '重新校验' : '校验完整性'}
-                          </button>
+                          </Button>
                           {activeVerifying ? <span className="busy-text">校验在后台任务中执行，可关闭抽屉后在「摆渡任务」查看日志。</span> : null}
                         </div>
                       </>
@@ -934,7 +941,7 @@ export function ModelsPage({
                       <>
                         <p className="bind-help">此目录尚未绑定上游。绑定后会在目录内写入隐藏清单，记录上游仓库、版本、commit 与每个文件的哈希；不会修改模型文件。</p>
                         <div className="actions-row">
-                          <button type="button" className="btn btn-primary" onClick={() => openBind(false)}><ShieldCheckIcon size={13} />绑定上游</button>
+                          <Button type="button" size="sm" onClick={() => openBind(false)}><ShieldCheckIcon size={13} />绑定上游</Button>
                         </div>
                       </>
                     )}
@@ -980,11 +987,11 @@ export function ModelsPage({
               ) : null}
             </div>
             <div className="drawer-footer">
-              <button type="button" className="btn btn-primary" onClick={() => { if (detail) { void navigator.clipboard?.writeText(detail.path); toast.success('已复制完整路径'); } }}><CopyIcon size={14} />复制完整路径</button>
-              <button type="button" className="btn btn-secondary" onClick={closeDrawer}>关闭</button>
+              <Button type="button" size="sm" onClick={() => { if (detail) { void navigator.clipboard?.writeText(detail.path); toast.success('已复制完整路径'); } }}><CopyIcon size={14} />复制完整路径</Button>
+              <Button type="button" variant="outline" size="sm" onClick={closeDrawer}>关闭</Button>
             </div>
-          </aside>
-        </div>
+          </SheetContent>
+        </Sheet>
       ) : null}
 
       {download ? (
@@ -1045,9 +1052,9 @@ function HotCard({
                 <span className="hot-meta">{item.task_label || '模型'} · {item.updated_at ? `更新于 ${formatRelative(item.updated_at)}` : '热门模型'}</span>
               </div>
               <span className="hot-stat" title="下载量"><DownloadIcon size={10} /> {formatCount(item.downloads ?? item.stars ?? 0)}</span>
-              <button type="button" className="download-mini" aria-label={`下载 ${item.id}`} title="下载到模型库" onClick={() => onDownload(item)}>
+              <Button type="button" variant="outline" size="xs" className="download-mini" aria-label={`下载 ${item.id}`} title="下载到模型库" onClick={() => onDownload(item)}>
                 <DownloadIcon size={12} aria-hidden="true" /><span>下载</span>
-              </button>
+              </Button>
             </div>
           ))}
         </div>

@@ -27,6 +27,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { taskKeys } from '@/hooks/useTasks';
 import type { ImageBundle, RegistryImage, RegistryInfo, SyncTask } from '@/types';
 import { formatBytes, formatDateTime, formatRelative, kindLabel } from '@/lib/artifacts';
@@ -72,17 +75,16 @@ function RegistryRepoTable({
   onOpenRepo: (repository: string) => void;
 }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left">
-        <thead>
-          <tr className="bg-secondary/40 text-[11px] text-muted-foreground">
-            <th className="h-9 px-3 font-medium">仓库</th>
-            <th className="h-9 px-3 font-medium">标签</th>
-            <th className="h-9 px-3 font-medium">最近更新</th>
-            <th className="h-9 px-3 text-right font-medium">操作</th>
-          </tr>
-        </thead>
-        <tbody>
+    <Table className="border-collapse text-left text-[13px]">
+      <TableHeader>
+        <TableRow className="bg-secondary/40 text-[11px] text-muted-foreground">
+            <TableHead className="h-9 px-3 font-medium">仓库</TableHead>
+            <TableHead className="h-9 px-3 font-medium">标签</TableHead>
+            <TableHead className="h-9 px-3 font-medium">最近更新</TableHead>
+            <TableHead className="h-9 px-3 text-right font-medium">操作</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
           {groups.map((group) => {
             const latest = group.images
               .map((image) => image.last_seen_at || image.updated_at || '')
@@ -90,7 +92,7 @@ function RegistryRepoTable({
               .sort()
               .pop();
             return (
-              <tr
+              <TableRow
                 key={group.repository}
                 data-registry-repo={group.repository}
                 tabIndex={0}
@@ -104,34 +106,35 @@ function RegistryRepoTable({
                 }}
                 className="cursor-pointer border-t border-border/60 outline-none transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/50"
               >
-                <td className="px-3 py-2.5">
+                <TableCell className="px-3 py-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
                       <PackageIcon className="size-3.5" />
                     </span>
                     <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-foreground" title={group.repository}>{group.repository}</span>
                   </div>
-                </td>
-                <td className="whitespace-nowrap px-3 py-2.5">
+                </TableCell>
+                <TableCell className="whitespace-nowrap px-3 py-2.5">
                   <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11px] font-medium text-muted-foreground">{group.images.length} 个标签</span>
-                </td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-[11px] text-muted-foreground">{latest ? formatRelative(latest) : '—'}</td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                  <button
+                </TableCell>
+                <TableCell className="whitespace-nowrap px-3 py-2.5 text-[11px] text-muted-foreground">{latest ? formatRelative(latest) : '—'}</TableCell>
+                <TableCell className="whitespace-nowrap px-3 py-2.5 text-right">
+                  <Button
                     type="button"
-                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    variant="ghost"
+                    size="xs"
+                    className="h-auto gap-1 px-1.5 py-1 text-[11px] text-muted-foreground"
                     onClick={(event) => { event.stopPropagation(); onOpenRepo(group.repository); }}
                   >
                     <span>查看</span>
                     <ChevronRightIcon className="size-3.5" />
-                  </button>
-                </td>
-              </tr>
+                  </Button>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
-    </div>
+      </TableBody>
+    </Table>
   );
 }
 
@@ -182,12 +185,14 @@ function SyncDialog({
   };
 
   return (
-    <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="sync-dialog-title">
-        <div className="modal-head">
-          <div><h2 id="sync-dialog-title">新建镜像摆渡任务</h2><p>保留 MirrorX 现有 Registry → Registry 同步能力；任务会出现在摆渡任务台账中。</p></div>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭同步对话框" onClick={onClose}><XIcon size={17} /></Button>
-        </div>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[560px]">
+        <DialogHeader className="modal-head flex-row items-center gap-3 border-b px-5 py-4 pr-12 text-left">
+          <div className="min-w-0 flex-1">
+            <DialogTitle>新建镜像摆渡任务</DialogTitle>
+            <DialogDescription className="mt-1 text-xs">保留 MirrorX 现有 Registry → Registry 同步能力；任务会出现在摆渡任务台账中。</DialogDescription>
+          </div>
+        </DialogHeader>
         <div className="modal-body">
           <div className="form-grid one">
             <div className="field"><label htmlFor="sync-source">源镜像</label><Input id="sync-source" type="text" value={source} onChange={(event) => setSource(event.target.value)} autoComplete="off" spellCheck={false} autoFocus /></div>
@@ -202,8 +207,8 @@ function SyncDialog({
             {submitting ? <LoaderCircleIcon size={14} className="spin" /> : <PlayIcon size={14} />}开始同步
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -298,31 +303,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
     }
   }, [openExportTick, activeTab, onTabChange]);
 
-  // These dialogs/drawer are local to ImagesPage; App's global Escape handler
-  // skips keys inside [role="dialog"], so close the topmost local overlay here.
-  useEffect(() => {
-    if (!syncInitial && !selectedBundle && !exportTarget && !selectedRegistryRepo) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      if (syncInitial) {
-        setSyncInitial(null);
-        return;
-      }
-      if (exportTarget) {
-        if (!exportingRegistryImage) setExportTarget(null);
-        return;
-      }
-      if (selectedRegistryRepo) {
-        setSelectedRegistryRepo(null);
-        return;
-      }
-      setSelectedBundle(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [syncInitial, selectedBundle, exportTarget, exportingRegistryImage, selectedRegistryRepo]);
-
   const refreshRegistryCache = async () => {
     setRefreshingRegistry(true);
     setRegistryNotice('');
@@ -395,11 +375,13 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
 
   return (
     <div className="view">
-      <div className="subtabs" role="tablist" aria-label="镜像视图">
-        <button type="button" role="tab" aria-selected={activeTab === 'search'} className={`subtab ${activeTab === 'search' ? 'is-active' : ''}`} onClick={() => onTabChange('search')}>镜像搜索</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'registry'} className={`subtab ${activeTab === 'registry' ? 'is-active' : ''}`} onClick={() => onTabChange('registry')}>Registry 浏览</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'local'} className={`subtab ${activeTab === 'local' ? 'is-active' : ''}`} onClick={() => onTabChange('local')}>本地镜像包 <span className="subtab-count" aria-hidden="true">{bundles.length}</span></button>
-      </div>
+      <Tabs value={activeTab} onValueChange={(value) => onTabChange(value as ImagesTab)} className="gap-0">
+        <TabsList className="subtabs h-auto w-fit justify-start rounded-none bg-transparent p-0" aria-label="镜像视图">
+          <TabsTrigger value="search" className={`subtab ${activeTab === 'search' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>镜像搜索</TabsTrigger>
+          <TabsTrigger value="registry" className={`subtab ${activeTab === 'registry' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>Registry 浏览</TabsTrigger>
+          <TabsTrigger value="local" className={`subtab ${activeTab === 'local' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>本地镜像包 <span className="subtab-count" aria-hidden="true">{bundles.length}</span></TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {activeTab === 'search' ? (
         <div className="space-y-3 pt-3">
@@ -441,27 +423,27 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取离线镜像包…</strong></div>
           ) : bundles.length ? (
             <div className="table-wrap">
-              <table className="ledger" style={{ minWidth: 1080 }}>
-                <thead><tr><th>镜像包</th><th>来源 / 引用</th><th>Manifest digest</th><th>平台</th><th>大小</th><th>状态</th><th>创建</th><th style={{ width: 116 }}>操作</th></tr></thead>
-                <tbody>
+              <Table className="ledger" style={{ minWidth: 1080 }}>
+                <TableHeader><TableRow><TableHead>镜像包</TableHead><TableHead>来源 / 引用</TableHead><TableHead>Manifest digest</TableHead><TableHead>平台</TableHead><TableHead>大小</TableHead><TableHead>状态</TableHead><TableHead>创建</TableHead><TableHead style={{ width: 116 }}>操作</TableHead></TableRow></TableHeader>
+                <TableBody>
                   {bundles.map((bundle) => {
                     const meta = STATE_META[bundle.state] || STATE_META.exporting;
                     const taskId = bundle.task_id;
                     return (
-                      <tr key={bundle.id} style={{ cursor: 'pointer' }} onClick={() => setSelectedBundle(bundle)}>
-                        <td>
+                      <TableRow key={bundle.id} style={{ cursor: 'pointer' }} onClick={() => setSelectedBundle(bundle)}>
+                        <TableCell>
                           <div className="bundle-ref">
                             <span className="bundle-icon"><PackageIcon size={15} /></span>
                             <div><div className="bundle-name">{bundle.bundle_name}</div><div className="bundle-source">OCI layout · 本地镜像仓</div></div>
                           </div>
-                        </td>
-                        <td><div className="cell-main mono" style={{ fontSize: 10 }}>{bundle.source_ref}</div><div className="cell-sub">{bundle.blobs} blobs{bundle.error ? ` · ${bundle.error}` : ''}</div></td>
-                        <td><span className="digest">{bundle.manifest_digest ? `${bundle.manifest_digest.slice(0, 22)}…` : '—'}</span></td>
-                        <td><div className="platform-pills">{bundle.platforms.slice(0, 3).map((item) => <span key={item} className="platform">{item.replace('linux/', '')}</span>)}</div></td>
-                        <td className="mono-nowrap">{formatBytes(bundle.size_bytes)}</td>
-                        <td><span className={`status ${meta.cls}`}>{meta.label}</span>{bundle.state === 'exporting' && taskId !== null ? <div className="cell-sub">摆渡任务 #{taskId}</div> : null}</td>
-                        <td className="dim-cell">{formatDateTime(bundle.created_at)}</td>
-                        <td>
+                        </TableCell>
+                        <TableCell><div className="cell-main mono" style={{ fontSize: 10 }}>{bundle.source_ref}</div><div className="cell-sub">{bundle.blobs} blobs{bundle.error ? ` · ${bundle.error}` : ''}</div></TableCell>
+                        <TableCell><span className="digest">{bundle.manifest_digest ? `${bundle.manifest_digest.slice(0, 22)}…` : '—'}</span></TableCell>
+                        <TableCell><div className="platform-pills">{bundle.platforms.slice(0, 3).map((item) => <span key={item} className="platform">{item.replace('linux/', '')}</span>)}</div></TableCell>
+                        <TableCell className="mono-nowrap">{formatBytes(bundle.size_bytes)}</TableCell>
+                        <TableCell><span className={`status ${meta.cls}`}>{meta.label}</span>{bundle.state === 'exporting' && taskId !== null ? <div className="cell-sub">摆渡任务 #{taskId}</div> : null}</TableCell>
+                        <TableCell className="dim-cell">{formatDateTime(bundle.created_at)}</TableCell>
+                        <TableCell>
                           <div className="row-actions" onClick={(event) => event.stopPropagation()}>
                             {onViewTask && taskId !== null ? (
                               <Button type="button" size="xs" variant="outline" onClick={() => onViewTask(taskId, bundle.source_ref)}><PlayIcon size={11} />查看任务</Button>
@@ -469,12 +451,12 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                               <span className="faint">—</span>
                             )}
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     );
                   })}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           ) : (
             <div className="empty">
@@ -557,11 +539,9 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       )}
 
       {selectedRegistryRepoGroup ? (
-        <div
-          className="drawer-backdrop"
-          onClick={(event) => { if (event.target === event.currentTarget) setSelectedRegistryRepo(null); }}
-        >
-          <aside className="drawer" role="dialog" aria-modal="true" aria-label="仓库详情">
+        <Sheet open onOpenChange={(next) => { if (!next) setSelectedRegistryRepo(null); }}>
+          <SheetContent aria-label="仓库详情" showCloseButton={false}>
+            <SheetTitle className="sr-only">仓库详情</SheetTitle>
             <div className="drawer-top">
               <div className="drawer-overline">REGISTRY<i /><span className="muted">仓库详情</span></div>
               <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭仓库详情" onClick={() => setSelectedRegistryRepo(null)}>
@@ -621,13 +601,14 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             <div className="drawer-footer justify-end">
               <Button type="button" onClick={() => setSelectedRegistryRepo(null)}>关闭</Button>
             </div>
-          </aside>
-        </div>
+          </SheetContent>
+        </Sheet>
       ) : null}
 
       {selectedBundle ? (
-        <div className="drawer-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSelectedBundle(null); }}>
-          <aside className="drawer" role="dialog" aria-modal="true" aria-label="离线镜像包详情">
+        <Sheet open onOpenChange={(next) => { if (!next) setSelectedBundle(null); }}>
+          <SheetContent aria-label="离线镜像包详情" showCloseButton={false}>
+            <SheetTitle className="sr-only">离线镜像包详情</SheetTitle>
             <div className="drawer-top">
               <div className="drawer-overline">IMAGE BUNDLE<i /><span className="muted">离线镜像包</span></div>
               <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭详情" onClick={() => setSelectedBundle(null)}><XIcon size={17} /></Button>
@@ -718,8 +699,8 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             <div className="drawer-footer justify-end">
               <Button type="button" onClick={() => setSelectedBundle(null)}>关闭</Button>
             </div>
-          </aside>
-        </div>
+          </SheetContent>
+        </Sheet>
       ) : null}
 
       {exportTarget ? (

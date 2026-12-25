@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   useImageAvailability,
   useImageSearch,
@@ -780,50 +781,48 @@ export function ImageSearchPanel({
           className="flex min-h-0 min-w-0 flex-col gap-2"
         >
           {hasSearched && searchData && results.length > 0 ? (
-            <div
-              role="tablist"
-              aria-label="搜索结果来源"
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {sourceTabs.map((tab) => {
-                const active = activeSource === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setResultSource(tab.id)}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      active
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'bg-background text-muted-foreground hover:bg-secondary hover:text-foreground',
-                    )}
-                  >
-                    {tab.id === 'all' ? (
-                      <LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ImageSourceIcon source={sourceById.get(tab.id)} sourceId={tab.id} name={tab.name} />
-                    )}
-                    {tab.name}
-                    <span
+            <Tabs value={activeSource} onValueChange={setResultSource} className="gap-0">
+              <TabsList
+                aria-label="搜索结果来源"
+                className="flex h-auto w-fit flex-wrap items-center justify-start gap-1.5 rounded-none bg-transparent p-0"
+              >
+                {sourceTabs.map((tab) => {
+                  const active = activeSource === tab.id;
+                  return (
+                    <TabsTrigger
+                      key={tab.id}
+                      value={tab.id}
                       className={cn(
-                        'rounded px-1 font-mono text-[10px] leading-4 tabular-nums',
+                        'h-7 flex-none gap-1.5 rounded-md border px-2.5 text-xs font-medium shadow-none after:hidden',
                         active
-                          ? 'bg-primary-foreground/15'
-                          : 'bg-secondary text-muted-foreground',
+                          ? 'border-primary bg-primary text-primary-foreground data-active:bg-primary data-active:text-primary-foreground'
+                          : 'border-border bg-background text-muted-foreground hover:bg-secondary hover:text-foreground data-active:bg-primary data-active:text-primary-foreground',
                       )}
                     >
-                      {tab.count}
-                    </span>
-                  </button>
-                );
-              })}
-              <span className="ml-auto text-[11px] text-muted-foreground">
-                共 {visibleResults.length} 条
-              </span>
-            </div>
+                      {tab.id === 'all' ? (
+                        <LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ImageSourceIcon source={sourceById.get(tab.id)} sourceId={tab.id} name={tab.name} />
+                      )}
+                      {tab.name}
+                      <span
+                        className={cn(
+                          'rounded px-1 font-mono text-[10px] leading-4 tabular-nums',
+                          active
+                            ? 'bg-primary-foreground/15'
+                            : 'bg-secondary text-muted-foreground',
+                        )}
+                      >
+                        {tab.count}
+                      </span>
+                    </TabsTrigger>
+                  );
+                })}
+                <span className="ml-auto text-[11px] text-muted-foreground">
+                  共 {visibleResults.length} 条
+                </span>
+              </TabsList>
+            </Tabs>
           ) : null}
 
           {isInitialLoading ? (

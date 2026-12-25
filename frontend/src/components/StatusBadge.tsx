@@ -50,20 +50,24 @@ export function TaskTypeBadge({
   taskType,
   isChild,
   variant = 'text',
+  label: labelOverride,
 }: {
   taskType: string;
   isChild: boolean;
   variant?: 'text' | 'tag';
+  label?: string;
 }) {
-  const label = isChild
-    ? '子任务'
-    : taskType === 'repo'
-      ? '仓库'
-      : taskType === 'scheduled'
-        ? '定时'
-        : taskType === 'once'
-          ? '单次'
-          : taskType;
+  const label = labelOverride ?? (
+    isChild
+      ? '子任务'
+      : taskType === 'repo'
+        ? '仓库'
+        : taskType === 'scheduled'
+          ? '定时'
+          : taskType === 'once'
+            ? '单次'
+            : taskType
+  );
   if (variant === 'text') {
     return <span className="text-xs text-muted-foreground">{label}</span>;
   }

@@ -2,6 +2,8 @@
 
 import { FishIcon } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
+
 export function AppFooter({
   version,
   petOn,
@@ -53,14 +55,16 @@ export function PetToggle({
   onTogglePet: () => void;
 }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="icon-sm"
       aria-label={petOn ? '隐藏看板娘' : '显示看板娘'}
       title={petOn ? '隐藏看板娘（Shift+L）' : '显示看板娘（Shift+L）'}
       onClick={onTogglePet}
-      className="mr-2 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground lg:mr-3"
+      className="mr-2 size-6 shrink-0 rounded-md lg:mr-3"
     >
       <FishIcon className={petOn ? 'size-4 text-info' : 'size-4 text-muted-foreground'} />
-    </button>
+    </Button>
   );
 }
