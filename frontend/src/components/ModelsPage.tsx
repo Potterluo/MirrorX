@@ -310,8 +310,7 @@ export function ModelsPage({
     setPage(1);
   }, [search, family, status, sort]);
   useEffect(() => {
-    // 只有本地模型库页签读取本地索引；search / hot 页签不访问 /api/models。
-    if (tab !== 'library') return;
+    // 模型页一打开就预加载本地索引，页签数量和切换后的列表立即可用。
     let active = true;
     setListLoading(true);
     setListError('');
@@ -324,7 +323,7 @@ export function ModelsPage({
       .catch((error) => { if (active) setListError(messageOf(error, '加载模型库失败。')); })
       .finally(() => { if (active) setListLoading(false); });
     return () => { active = false; };
-  }, [tab, search, family, status, sort, page, pageSize, reloadTick]);
+  }, [search, family, status, sort, page, pageSize, reloadTick]);
 
   useEffect(() => {
     selectedRef.current = selectedId;
@@ -357,9 +356,7 @@ export function ModelsPage({
   }, [selectedId, startPolling, stopPolling]);
 
   useEffect(() => {
-    // 热榜只在 hot 页签激活时加载（首次进入或 hotTick 变化）；保留已加载 state，
-    // 切换页签回来、或在顶部输入关键词做本地过滤时都不会重复请求。
-    if (tab !== 'hot') return;
+    // 模型页一打开就预加载热榜，切换热榜页签时无需等待；hotTick 变化时强制刷新。
     if (hotRequestedTickRef.current === hotTick) return;
     hotRequestedTickRef.current = hotTick;
     let active = true;
@@ -384,7 +381,7 @@ export function ModelsPage({
       // 若请求尚未完成就离开页签，允许下次进入时重新加载，避免停在 hotLoading。
       if (!settled) hotRequestedTickRef.current = null;
     };
-  }, [tab, hotTick]);
+  }, [hotTick]);
 
   useEffect(() => {
     // 在线搜索只由 search 页签发起；library / hot 页签绝不调用 discoverySearch。
@@ -894,7 +891,7 @@ export function ModelsPage({
                           <div className="check-summary">
                             <div className="check-head"><strong>正在校验本地文件与上游…</strong><span>后台任务</span></div>
                             <div className="progress"><i style={{ width: integrity?.active_task?.progress_total ? `${Math.min(100, Math.round((integrity.active_task.progress_current || 0) * 100 / integrity.active_task.progress_total))}%` : '35%' }} /></div>
-                            <p className="ok-line" style={{ color: 'var(--primary)' }}><LoaderCircleIcon size={13} className="spin" />后台校验中，可在摆渡任务查看日志</p>
+                            <p className="ok-line" style={{ color: 'var(--artifact-primary)' }}><LoaderCircleIcon size={13} className="spin" />后台校验中，可在摆渡任务查看日志</p>
                           </div>
                         ) : lastCheck ? (
                           <div className="check-summary">

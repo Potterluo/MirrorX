@@ -269,6 +269,24 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByRole("button", { name: "同步", exact: true })).toHaveCount(0);
     await expect(page.getByText("ascend/vllm-ascend", { exact: true })).toHaveCount(1);
     await expect(page.getByText("2 个仓库 · 3 个标签", { exact: true })).toBeVisible();
+    const viewButton = page.locator("[data-registry-repo='ascend/vllm-ascend']").getByRole("button", { name: "查看", exact: true });
+    await viewButton.hover();
+    await page.waitForTimeout(200);
+    const hoverContrast = await viewButton.evaluate((el) => {
+      const rgb = (value) => value.match(/\d+/g).slice(0, 3).map(Number);
+      const lum = (value) => {
+        const [r, g, b] = rgb(value).map((v) => {
+          const n = v / 255;
+          return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const style = getComputedStyle(el);
+      const a = lum(style.color);
+      const b = lum(style.backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    expect(hoverContrast).toBeGreaterThan(4.5);
     await page.locator("[data-registry-repo='ascend/vllm-ascend']").click();
     const repoDrawer = page.getByRole("dialog", { name: "仓库详情" });
     await expect(repoDrawer).toBeVisible();

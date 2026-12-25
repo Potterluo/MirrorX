@@ -582,7 +582,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             </div>
             <div className="drawer-scroll">
               <div className="drawer-hero">
-                <span className="model-mark xl" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>
+                <span className="model-mark xl" style={{ background: 'var(--artifact-primary-soft)', color: 'var(--artifact-primary)' }}>
                   <PackageIcon size={25} />
                 </span>
                 <div className="drawer-hero-copy">
@@ -658,7 +658,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             </div>
             <div className="drawer-scroll">
               <div className="drawer-hero">
-                <span className="model-mark xl" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}><PackageIcon size={25} /></span>
+                <span className="model-mark xl" style={{ background: 'var(--artifact-primary-soft)', color: 'var(--artifact-primary)' }}><PackageIcon size={25} /></span>
                 <div className="drawer-hero-copy">
                   <div className="drawer-overline"><span className="chip chip-blue">{STATE_META[selectedBundle.state]?.label || selectedBundle.state}</span><span>镜像仓 / 离线包</span></div>
                   <h2>{selectedBundle.bundle_name}</h2>
@@ -718,7 +718,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   <span className={`integrity-badge ${selectedBundle.state === 'exported' ? 'is-success' : selectedBundle.state === 'failed' ? 'is-danger' : 'is-info'}`}>{STATE_META[selectedBundle.state]?.label || selectedBundle.state}</span>
                 </div>
                 <div className="provider-row">
-                  <span className="provider-mark-light" style={{ color: 'var(--primary)' }}><LayersIcon size={15} /></span>
+                  <span className="provider-mark-light" style={{ color: 'var(--artifact-primary)' }}><LayersIcon size={15} /></span>
                   <div className="provider-copy"><div className="provider-repo">manifest {selectedBundle.manifest_digest || '—'}</div><div className="provider-meta">{selectedBundle.blobs} 个 blob · 保留原始 digest · 多架构</div></div>
                 </div>
                 {selectedBundle.error ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{selectedBundle.error}</span></div> : null}

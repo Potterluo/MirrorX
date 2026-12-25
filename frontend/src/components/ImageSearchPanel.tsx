@@ -169,9 +169,9 @@ function ResultCard({
         style={
           active
             ? {
-                borderColor: 'var(--primary)',
-                background: 'var(--primary-soft)',
-                boxShadow: '0 0 0 1px var(--primary-line)',
+                borderColor: 'var(--artifact-primary)',
+                background: 'var(--artifact-primary-soft)',
+                boxShadow: '0 0 0 1px var(--artifact-primary-line)',
               }
             : undefined
         }
