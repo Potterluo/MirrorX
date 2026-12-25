@@ -169,54 +169,6 @@
   flex-wrap: wrap;
 }
 
-.subtabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: 14px 0 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.subtab {
-  position: relative;
-  height: 34px;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 540;
-  white-space: nowrap;
-}
-
-.subtab:hover {
-  color: var(--ink);
-}
-
-.subtab.is-active {
-  color: var(--ink);
-  font-weight: 650;
-}
-
-.subtab.is-active::after {
-  content: "";
-  position: absolute;
-  right: 8px;
-  bottom: -1px;
-  left: 8px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--primary);
-}
-
-.subtab-count {
-  margin-left: 4px;
-  color: var(--faint);
-  font-family: "Geist Mono Variable", ui-monospace, Consolas, monospace;
-  font-size: 10px;
-  font-weight: 500;
-}
-
 .stat-line {
   display: flex;
   flex-wrap: wrap;
@@ -353,13 +305,6 @@ select.ctrl {
 
 /* ── table ledger ────────────────────────────────────────────── */
 
-.table-wrap {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-}
-
 .ledger {
   width: 100%;
   min-width: 920px;
@@ -367,13 +312,13 @@ select.ctrl {
 }
 
 .ledger th {
-  padding: 8px 12px;
+  height: 36px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--faint);
-  font-size: 10.5px;
-  font-weight: 560;
-  letter-spacing: 0.01em;
+  background: color-mix(in oklab, var(--secondary, #eaedf4) 40%, var(--panel));
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
   text-align: left;
   white-space: nowrap;
 }
@@ -382,8 +327,16 @@ select.ctrl {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: 12.5px;
   vertical-align: middle;
+}
+
+.ledger tbody tr {
+  transition: background 120ms ease;
+}
+
+.ledger tbody tr:hover {
+  background: var(--row-hover);
 }
 
 .ledger tr:last-child td {

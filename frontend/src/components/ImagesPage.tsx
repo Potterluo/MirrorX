@@ -22,6 +22,8 @@ import {
 
 import { apiClient, imageBundleDownloadUrl } from '@/api/client';
 import { ImageSearchPanel } from '@/components/ImageSearchPanel';
+import { PageTabs } from '@/components/PageTabs';
+import { TablePagination } from '@/components/TablePagination';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -29,7 +31,6 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { taskKeys } from '@/hooks/useTasks';
 import type { ImageBundle, RegistryImage, RegistryInfo, SyncTask } from '@/types';
 import { formatBytes, formatDateTime, formatRelative, kindLabel } from '@/lib/artifacts';
@@ -221,6 +222,8 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   const [storePath, setStorePath] = useState('');
   const [bundlesLoading, setBundlesLoading] = useState(true);
   const [bundlesError, setBundlesError] = useState('');
+  const [bundlesPage, setBundlesPage] = useState(1);
+  const [bundlesPageSize, setBundlesPageSize] = useState(20);
   const [reloadTick, setReloadTick] = useState(0);
   const [selectedBundle, setSelectedBundle] = useState<ImageBundle | null>(null);
   const [syncInitial, setSyncInitial] = useState<string | null>(null);
@@ -253,6 +256,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   }, [bundleQuery]);
 
   useEffect(() => { loadBundles(); }, [loadBundles, reloadTick]);
+  useEffect(() => { setBundlesPage(1); }, [bundleQuery, reloadTick]);
 
   // Export tasks run in the shared task queue. While any bundle is still
   // exporting, poll the bundle list so it moves to exported/failed by itself.
@@ -373,18 +377,39 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
     }
   }, [registryRepoGroups, selectedRegistryRepo]);
 
+  const bundleTotalPages = Math.max(1, Math.ceil(bundles.length / bundlesPageSize));
+  const bundlePage = Math.min(bundlesPage, bundleTotalPages);
+  const pagedBundles = bundles.slice((bundlePage - 1) * bundlesPageSize, bundlePage * bundlesPageSize);
+
   return (
     <div className="view">
-      <Tabs value={activeTab} onValueChange={(value) => onTabChange(value as ImagesTab)} className="gap-0">
-        <TabsList className="subtabs h-auto w-fit justify-start rounded-none bg-transparent p-0" aria-label="镜像视图">
-          <TabsTrigger value="search" className={`subtab ${activeTab === 'search' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>镜像搜索</TabsTrigger>
-          <TabsTrigger value="registry" className={`subtab ${activeTab === 'registry' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>Registry 浏览</TabsTrigger>
-          <TabsTrigger value="local" className={`subtab ${activeTab === 'local' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>本地镜像包 <span className="subtab-count" aria-hidden="true">{bundles.length}</span></TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <PageTabs
+          value={activeTab}
+          onValueChange={(value) => onTabChange(value as ImagesTab)}
+          ariaLabel="镜像视图"
+          tabs={[
+            { value: 'search', label: '镜像搜索' },
+            { value: 'registry', label: 'Registry 浏览' },
+            { value: 'local', label: '本地镜像包', count: bundles.length },
+          ]}
+        />
+        <div className="flex items-center gap-2">
+          {activeTab === 'registry' ? (
+            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="读取当前 Registry 的仓库和标签" onClick={() => void refreshRegistryCache()}>
+              <RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新目录
+            </Button>
+          ) : null}
+          {activeTab === 'local' ? (
+            <Button type="button" size="sm" variant="outline" disabled={bundlesLoading} onClick={() => setReloadTick((value) => value + 1)}>
+              <RefreshCwIcon size={13} className={bundlesLoading ? 'spin' : ''} />刷新
+            </Button>
+          ) : null}
+        </div>
+      </div>
 
       {activeTab === 'search' ? (
-        <div className="space-y-3 pt-3">
+        <div className="space-y-3">
           <ImageSearchPanel
             externalQuery={search}
             hideSearchBar
@@ -411,22 +436,16 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             </span>
           </div>
           {!storeEnabled ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>IMAGE_STORE_PATH 未配置或为空，暂不能导出离线镜像包；原有镜像摆渡任务仍然可用。</span></div> : null}
-          <div className="toolbar">
-            <span className="toolbar-label">
-              由镜像搜索导出，保存在 {storePath || '未配置'}。仅支持导出。
-            </span>
-            <span style={{ flex: 1 }} />
-            <Button type="button" size="sm" variant="outline" disabled={bundlesLoading} onClick={() => setReloadTick((value) => value + 1)}><RefreshCwIcon size={13} className={bundlesLoading ? 'spin' : ''} />刷新</Button>
-          </div>
           {bundlesError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{bundlesError}</span></div> : null}
           {bundlesLoading && bundles.length === 0 ? (
             <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取离线镜像包…</strong></div>
           ) : bundles.length ? (
-            <div className="table-wrap">
+            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+              <div className="max-h-[calc(100dvh-300px)] overflow-auto">
               <Table className="ledger" style={{ minWidth: 1080 }}>
                 <TableHeader><TableRow><TableHead>镜像包</TableHead><TableHead>来源 / 引用</TableHead><TableHead>Manifest digest</TableHead><TableHead>平台</TableHead><TableHead>大小</TableHead><TableHead>状态</TableHead><TableHead>创建</TableHead><TableHead style={{ width: 116 }}>操作</TableHead></TableRow></TableHeader>
                 <TableBody>
-                  {bundles.map((bundle) => {
+                  {pagedBundles.map((bundle) => {
                     const meta = STATE_META[bundle.state] || STATE_META.exporting;
                     const taskId = bundle.task_id;
                     return (
@@ -457,6 +476,18 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   })}
                 </TableBody>
               </Table>
+              </div>
+              <TablePagination
+                page={bundlePage}
+                totalPages={bundleTotalPages}
+                total={bundles.length}
+                startItem={bundles.length ? (bundlePage - 1) * bundlesPageSize + 1 : 0}
+                endItem={Math.min(bundles.length, bundlePage * bundlesPageSize)}
+                pageSize={bundlesPageSize}
+                pageSizes={[20, 50, 100]}
+                onPageChange={setBundlesPage}
+                onPageSizeChange={(size) => { setBundlesPageSize(size); setBundlesPage(1); }}
+              />
             </div>
           ) : (
             <div className="empty">
@@ -472,9 +503,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             <span className="stat"><b>{registries.length}</b> 个 Registry</span><span className="divider">·</span>
             <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b> 个镜像</span>
           </div>
-          <p className="panel-note mb-3">
-            这里只显示 <code className="font-mono">MANAGED_REGISTRIES</code> 中的 Registry。刷新可读取镜像列表；Harbor 私有项目请先在 <code className="font-mono">auth.json</code> 填写账号。导出离线包不用先同步。
-          </p>
           {registryNotice ? <p className="panel-note" style={{ marginBottom: 8 }}>{registryNotice}</p> : null}
           {lastRegistryExport ? (
             <div className="panel-note mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -483,12 +511,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
             </div>
           ) : null}
           {registryError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{registryError}</span></div> : null}
-          <div className="toolbar">
-            <span className="toolbar-label">当前 Registry</span>
-            <span className="chip chip-blue"><ServerIcon size={11} />{registry || '—'}</span>
-            <span style={{ flex: 1 }} />
-            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="读取当前 Registry 的仓库和标签" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新目录</Button>
-          </div>
           {registries.length === 0 ? (
             <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有配置 Registry</strong><p>在 <code className="font-mono">MANAGED_REGISTRIES</code> 里添加要浏览的地址。</p></div>
           ) : (
@@ -515,7 +537,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
                       <span>{new Set(registryImages.map((image) => image.repository)).size} 个仓库 · {registryImages.length} 个标签</span>
-                      <span>点仓库查看标签</span>
                     </div>
                     <div className="p-2">
                       <RegistryRepoTable
@@ -527,9 +548,9 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   </div>
                 ) : (
                   currentRegistry?.configured && currentRegistry.count === 0 ? (
-                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有镜像</strong><p>点「刷新目录」读取这个 Registry 的仓库和标签。</p></div>
+                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有镜像</strong><p>点「刷新目录」读取。</p></div>
                   ) : (
-                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有匹配的镜像</strong><p>换个关键词，或切换到其他 Registry。</p></div>
+                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有匹配的镜像</strong><p>换个关键词或其他 Registry。</p></div>
                   )
                 )}
               </div>

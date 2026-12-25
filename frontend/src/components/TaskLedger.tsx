@@ -4,8 +4,6 @@ import {
   ArrowLeftIcon,
   BanIcon,
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   CopyIcon,
   FolderOpenIcon,
   InfoIcon,
@@ -18,6 +16,8 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { PageTabs } from '@/components/PageTabs';
+import { TablePagination } from '@/components/TablePagination';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,15 +26,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   HoverCard,
   HoverCardContent,
@@ -294,27 +286,17 @@ export function TaskLedger({
           </div>
         </div>
       ) : (
-        <Tabs value={activeTab} onValueChange={(value) => onTabChange(value as LedgerTab)} className="shrink-0 gap-0">
-          <div className="flex min-h-11 items-center border-b">
-            <TabsList variant="line" className="h-11 min-w-0 flex-1 justify-start gap-0 overflow-x-auto rounded-none px-2 py-0">
-              {TABS.map((tab) => {
-                const count = tab.key === 'all' ? tabCounts.all : tab.key === 'running' ? tabCounts.running : tab.key === 'failed' ? tabCounts.failed : tab.key === 'model' ? tabCounts.model : undefined;
-                return (
-                  <TabsTrigger
-                    key={tab.key}
-                    value={tab.key}
-                    className="h-11 flex-none rounded-none px-2.5 text-[13px] after:bottom-0 after:bg-primary data-active:font-medium"
-                  >
-                    {tab.label}
-                    {count !== undefined && (
-                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{count}</span>
-                    )}
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-          </div>
-        </Tabs>
+        <PageTabs
+          value={activeTab}
+          onValueChange={(value) => onTabChange(value as LedgerTab)}
+          ariaLabel="任务视图"
+          className="shrink-0 border-b px-3 py-2"
+          tabs={TABS.map((tab) => ({
+            value: tab.key,
+            label: tab.label,
+            count: tab.key === 'all' ? tabCounts.all : tab.key === 'running' ? tabCounts.running : tab.key === 'failed' ? tabCounts.failed : tab.key === 'model' ? tabCounts.model : undefined,
+          }))}
+        />
       )}
 
       {error && (
@@ -359,7 +341,7 @@ export function TaskLedger({
         ) : (
           <div role="table" aria-label="同步任务" aria-rowcount={total} className="relative">
             <div role="rowgroup" className="hidden md:block">
-              <div role="row" className="grid h-9 grid-cols-[28px_14px_64px_80px_minmax(0,1fr)_100px_232px] items-center gap-2 border-b bg-muted/40 px-3 text-[11px] font-medium text-muted-foreground">
+              <div role="row" className="grid h-9 grid-cols-[28px_14px_64px_80px_minmax(0,1fr)_100px_232px] items-center gap-2 border-b border-border bg-secondary/40 px-3 text-[11px] font-medium text-muted-foreground">
                 <span role="columnheader" className="flex justify-center">
                   <Checkbox
                     aria-label="全选当前页任务"
@@ -554,32 +536,17 @@ export function TaskLedger({
         )}
       </div>
 
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-3 py-1.5 text-xs text-muted-foreground sm:px-4">
-        <span className="font-mono tabular-nums">{startItem}–{endItem} / {totalResults}</span>
-        {total > 0 && (
-          <div className="flex items-center gap-1.5">
-            {totalPages > 1 && (
-              <>
-                <Button variant="ghost" size="icon-xs" aria-label="上一页" title="上一页" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-                  <ChevronLeftIcon />
-                </Button>
-                <span className="font-mono tabular-nums">{page}/{totalPages}</span>
-                <Button variant="ghost" size="icon-xs" aria-label="下一页" title="下一页" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
-                  <ChevronRightIcon />
-                </Button>
-              </>
-            )}
-            <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
-              <SelectTrigger aria-label="每页数量" size="sm" className="ml-1 shrink-0">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PAGE_SIZES.map((size) => <SelectItem key={size} value={String(size)}>{size} 条/页</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </div>
+      <TablePagination
+        page={page}
+        totalPages={totalPages}
+        total={totalResults}
+        startItem={startItem}
+        endItem={endItem}
+        pageSize={pageSize}
+        pageSizes={PAGE_SIZES}
+        onPageChange={onPageChange}
+        onPageSizeChange={onPageSizeChange}
+      />
 
       {selectedIds.size > 0 && (
         <div data-batch-bar className="absolute bottom-14 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-lg border bg-popover px-3 py-2 shadow-lg">

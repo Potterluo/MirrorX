@@ -402,7 +402,7 @@ test.describe("MirrorX artifact console", () => {
     await expect(page).toHaveURL(/#\/images\/local$/);
     await expect(page.getByText("IMAGE_STORE_PATH · /data/image-store").first()).toBeVisible();
     await page.getByRole("tab", { name: "Registry 浏览" }).click();
-    await expect(page.getByText(/MANAGED_REGISTRIES/).first()).toBeVisible();
+    await expect(page.getByLabel("Registry 列表")).toBeVisible();
     await expect(page.getByText("2 个仓库 · 3 个标签", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
     await expect(page.locator("footer")).toBeVisible();

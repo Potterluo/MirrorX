@@ -23,6 +23,8 @@ import {
 import { apiClient, modelFileDownloadUrl } from '@/api/client';
 import { ModelDownloadDialog, type ModelDownloadInitial } from '@/components/ModelDownloadDialog';
 import type { ModelSearchProvider } from '@/components/ModelSourceSelect';
+import { PageTabs } from '@/components/PageTabs';
+import { TablePagination } from '@/components/TablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,7 +37,6 @@ import {
 } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
   DiscoveryLeaderboardResponse,
   DiscoveryModel,
@@ -198,6 +199,7 @@ export function ModelsPage({
   const [status, setStatus] = useState('');
   const [sort, setSort] = useState('modified');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [reloadTick, setReloadTick] = useState(0);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -313,7 +315,7 @@ export function ModelsPage({
     let active = true;
     setListLoading(true);
     setListError('');
-    apiClient.listModels({ q: search, family, status, sort, order: 'desc', page, page_size: 20 })
+    apiClient.listModels({ q: search, family, status, sort, order: 'desc', page, page_size: pageSize })
       .then((data) => {
         if (!active) return;
         setModels(data.items);
@@ -322,7 +324,7 @@ export function ModelsPage({
       .catch((error) => { if (active) setListError(messageOf(error, '加载模型库失败。')); })
       .finally(() => { if (active) setListLoading(false); });
     return () => { active = false; };
-  }, [tab, search, family, status, sort, page, reloadTick]);
+  }, [tab, search, family, status, sort, page, pageSize, reloadTick]);
 
   useEffect(() => {
     selectedRef.current = selectedId;
@@ -563,8 +565,18 @@ export function ModelsPage({
 
   return (
     <div className="view">
-      <div className="page-head" style={{ justifyContent: 'flex-end' }}>
-        <div className="page-actions">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <PageTabs
+          value={tab}
+          onValueChange={(value) => onTabChange(value as ModelsTab)}
+          ariaLabel="模型视图"
+          tabs={[
+            { value: 'search', label: '在线搜索', count: searchResult?.items.length ?? 0 },
+            { value: 'hot', label: '热榜', count: hotTotalLoaded },
+            { value: 'library', label: '本地模型库', count: stats?.models ?? 0 },
+          ]}
+        />
+        <div className="flex flex-wrap items-center gap-2">
           {root ? (
             <>
               {root.path ? <span className="chip chip-outline"><FolderIcon size={12} /> {root.path}</span> : null}
@@ -573,19 +585,6 @@ export function ModelsPage({
           ) : null}
         </div>
       </div>
-      <Tabs value={tab} onValueChange={(value) => onTabChange(value as ModelsTab)} className="gap-0">
-        <TabsList className="subtabs h-auto w-fit justify-start rounded-none bg-transparent p-0" aria-label="模型视图">
-          <TabsTrigger value="search" className={`subtab ${tab === 'search' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>
-            在线搜索 <span className="subtab-count">{searchResult?.items.length ?? 0}</span>
-          </TabsTrigger>
-          <TabsTrigger value="hot" className={`subtab ${tab === 'hot' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>
-            热榜 <span className="subtab-count">{hotTotalLoaded}</span>
-          </TabsTrigger>
-          <TabsTrigger value="library" className={`subtab ${tab === 'library' ? 'is-active' : ''} h-[34px] flex-none rounded-none border-0 bg-transparent px-2.5 py-0 shadow-none data-active:bg-transparent data-active:text-inherit data-active:shadow-none`}>
-            本地模型库 <span className="subtab-count">{stats?.models ?? 0}</span>
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
 
       {tab === 'search' ? (
         <div>
@@ -734,7 +733,8 @@ export function ModelsPage({
             <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取模型库索引…</strong><p>首次打开会扫描模型库根目录，隐藏文件与 SDK 缓存不会计入统计。</p></div>
           ) : models.length ? (
             <>
-              <div className="table-wrap">
+              <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                <div className="max-h-[calc(100dvh-310px)] overflow-auto">
                 <Table className="ledger models-ledger" style={{ minWidth: 1040 }}>
                   <TableHeader><TableRow><TableHead>模型</TableHead><TableHead>类型 / 标签</TableHead><TableHead>体积</TableHead><TableHead>文件</TableHead><TableHead>上游状态</TableHead><TableHead>最近更新</TableHead><TableHead style={{ width: 34 }} /></TableRow></TableHeader>
                   <TableBody>
@@ -767,13 +767,18 @@ export function ModelsPage({
                     })}
                   </TableBody>
                 </Table>
-              </div>
-              <div className="toolbar" style={{ paddingTop: 10 }}>
-                <span className="toolbar-label">共 {listMeta?.total ?? models.length} 个模型</span>
-                <span style={{ flex: 1 }} />
-                <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</Button>
-                <span className="mono-nowrap">{page} / {listMeta?.pages ?? 1}</span>
-                <Button type="button" variant="outline" size="sm" disabled={page >= (listMeta?.pages ?? 1)} onClick={() => setPage((value) => value + 1)}>下一页</Button>
+                </div>
+                <TablePagination
+                  page={page}
+                  totalPages={listMeta?.pages ?? Math.max(1, Math.ceil((listMeta?.total ?? models.length) / pageSize))}
+                  total={listMeta?.total ?? models.length}
+                  startItem={models.length ? (page - 1) * pageSize + 1 : 0}
+                  endItem={Math.min(listMeta?.total ?? models.length, (page - 1) * pageSize + models.length)}
+                  pageSize={pageSize}
+                  pageSizes={[20, 50, 100]}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+                />
               </div>
             </>
           ) : listError ? null : (
