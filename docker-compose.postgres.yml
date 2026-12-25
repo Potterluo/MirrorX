@@ -18,8 +18,8 @@ services:
     build:
       context: .
       args:
-        VERSION: "5.1.1"
-    image: mirrorx:5.1.1
+        VERSION: "5.1.2"
+    image: mirrorx:5.1.2
     ports:
       - "8080:80"
     depends_on:

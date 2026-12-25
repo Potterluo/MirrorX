@@ -668,6 +668,9 @@ def test_worker_progress_monitor_emits_newly_completed_files(tmp_path):
     monitor = ProgressMonitor(str(model_dir), 0, 0.25, events.append)
     (model_dir / "sub").mkdir()
     (model_dir / "sub" / "new.bin").write_bytes(b"1234567")
+    (model_dir / "model.safetensors.incomplete").write_bytes(b"partial")
+    (model_dir / "sub" / "other.part").write_bytes(b"partial")
+    (model_dir / "copy.tmp").write_bytes(b"tmp")
     monitor.sample()
     file_events = [event for event in events if event.get("type") == "file_done"]
     assert file_events == [{"type": "file_done", "path": "sub/new.bin", "bytes": 7}]
@@ -679,6 +682,8 @@ def test_worker_progress_monitor_emits_newly_completed_files(tmp_path):
         "sub/new.bin",
         "final.bin",
     ]
+    warnings = [event for event in events if event.get("type") == "warning"]
+    assert len(warnings) == 1 and "临时文件残留" in warnings[0]["message"]
 
 
 @pytest.mark.asyncio
@@ -699,6 +704,7 @@ async def test_model_pull_logs_time_heartbeat_and_file_completions(db_session, a
         {"type": "progress", "bytes_downloaded": 15, "bytes_total": 1000},
         {"type": "progress", "bytes_downloaded": 300, "bytes_total": 1000},
         {"type": "file_done", "path": "weights/a.bin", "bytes": 500},
+        {"type": "warning", "message": "下载目录中发现 1 个未完成的临时文件残留"},
         {"type": "done", "bytes_downloaded": 1000, "bytes_total": 1000, "files_total": 2},
     ]
     ticks = iter([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
@@ -720,6 +726,7 @@ async def test_model_pull_logs_time_heartbeat_and_file_completions(db_session, a
     assert text.count("下载进度 1% · 15/1000 字节") == 1
     assert "下载进度 30% · 300/1000 字节" in text
     assert "文件完成：weights/a.bin（500 字节，耗时 4.0s）" in text
+    assert "警告：下载目录中发现 1 个未完成的临时文件残留" in text
     assert (Path(settings.STATE_DIR) / "logs" / f"model-{task.id}.log").is_file()
     tokens.pop(task.id)
 

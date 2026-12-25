@@ -36,12 +36,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   useImageAvailability,
   useImageSearch,
   useImageSources,
   useImageTags,
+  useRegistryTlsDefaults,
 } from '@/hooks/useImageSearch';
 import { cn } from '@/lib/utils';
 import type { ImageAvailabilitySource, ImageSearchItem, ImageSourceInfo, SyncTask } from '@/types';
@@ -55,6 +57,36 @@ const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const UNKNOWN_LATENCY = Number.POSITIVE_INFINITY;
 const ALL_PLATFORMS = '__all__';
 const UPSTREAM_SOURCE = '__upstream__';
+const PRIVATE_HOST_SUFFIXES = [
+  '.local',
+  '.localhost',
+  '.internal',
+  '.lan',
+  '.home',
+  '.home.arpa',
+  '.localdomain',
+  '.test',
+];
+
+/**
+ * Default TLS verification for an export image: configured registries follow
+ * their /api/registries tls_verify hint; otherwise mirror the backend's local
+ * registry heuristic (private/loopback/single-label hosts default to false,
+ * public hosts keep verification on).
+ */
+function defaultTlsVerifyForImage(image: string, configured: Record<string, boolean>): boolean {
+  const value = image.trim().toLowerCase();
+  if (!value || !value.includes('/')) return true;
+  let host = value.slice(0, value.indexOf('/'));
+  if (!host.includes('.') && !host.includes(':') && host !== 'localhost') return true; // Docker Hub short reference
+  host = host.replace(/:\d+$/, '');
+  if (Object.prototype.hasOwnProperty.call(configured, host)) return configured[host] !== false;
+  if (host === 'localhost' || host === 'host.docker.internal' || host.startsWith('[')) return false;
+  if (PRIVATE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false;
+  if (!host.includes('.')) return false;
+  if (/^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(host)) return false;
+  return true;
+}
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
@@ -357,6 +389,7 @@ export function ImageSearchPanel({
   const [inspectingPlatforms, setInspectingPlatforms] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [tlsVerify, setTlsVerify] = useState(true);
   const checkRequestRef = useRef(0);
   const platformRequestRef = useRef(0);
   const autoTagAppliedRef = useRef<string | null>(null);
@@ -380,6 +413,7 @@ export function ImageSearchPanel({
   );
   const tagsQuery = useImageTags(selected?.reference ?? null);
   const checkMutation = useImageAvailability();
+  const registryTlsQuery = useRegistryTlsDefaults(enableExport || onExport !== undefined);
 
   const sources = sourcesQuery.data?.sources ?? [];
   const sourceById = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
@@ -451,6 +485,14 @@ export function ImageSearchPanel({
   const exportSourceValue = selectedAvailability?.id ?? UPSTREAM_SOURCE;
   const canPick = !!selected && isTagValid;
   const exportAvailable = enableExport || onExport !== undefined;
+
+  // Default the TLS switch per effective image/registry; the user can still
+  // override it for the current selection (e.g. a public host with a private CA).
+  useEffect(() => {
+    if (!selected) return;
+    const configured = registryTlsQuery.data ?? {};
+    setTlsVerify(defaultTlsVerifyForImage(effectiveImage, configured));
+  }, [effectiveImage, registryTlsQuery.data, selected]);
 
   function clearSelection() {
     checkRequestRef.current += 1;
@@ -613,7 +655,7 @@ export function ImageSearchPanel({
     setPlatformNotice('');
     setExportError('');
     setInspectingPlatforms(false);
-  }, [effectiveImage]);
+  }, [effectiveImage, tlsVerify]);
 
   // Architecture probing follows the selected tag and the chosen source.
   // Wait for the source probe to settle so we inspect the effective mirror
@@ -623,8 +665,9 @@ export function ImageSearchPanel({
     if (!exportAvailable || !selected || !isTagValid) return;
     if (inspectingPlatforms || checkMutation.isPending) return;
     if (!checkMutation.data && !checkMutation.isError) return;
-    if (!effectiveImage || autoInspectKeyRef.current === effectiveImage) return;
-    autoInspectKeyRef.current = effectiveImage;
+    const inspectKey = `${effectiveImage}|tls=${tlsVerify ? '1' : '0'}`;
+    if (!effectiveImage || autoInspectKeyRef.current === inspectKey) return;
+    autoInspectKeyRef.current = inspectKey;
     void handleInspectPlatforms();
     // handleInspectPlatforms and effectiveImage are intentionally read from
     // this render; the ref above prevents duplicate auto inspections.
@@ -638,6 +681,7 @@ export function ImageSearchPanel({
     checkMutation.data,
     checkMutation.isError,
     effectiveImage,
+    tlsVerify,
   ]);
 
   async function handleInspectPlatforms() {
@@ -648,7 +692,7 @@ export function ImageSearchPanel({
     setPlatformNotice('');
     setExportError('');
     try {
-      const data = await apiClient.inspectImagePlatforms(effectiveImage, true);
+      const data = await apiClient.inspectImagePlatforms(effectiveImage, tlsVerify);
       if (platformRequestRef.current !== requestId) return;
       const nextPlatforms = Array.isArray(data.platforms)
         ? Array.from(new Set(data.platforms.filter(Boolean)))
@@ -684,7 +728,7 @@ export function ImageSearchPanel({
       const result = await apiClient.exportImageBundle({
         source_image: image,
         platform,
-        tls_verify: true,
+        tls_verify: tlsVerify,
       });
       toast.success(
         `已创建离线镜像包导出任务 #${result.task.id}（${result.bundle_name}），可在「本地镜像包」查看进度`,
@@ -1222,6 +1266,23 @@ export function ImageSearchPanel({
                             ? '当前使用上游引用；可切换已检测到的可用镜像源。'
                             : '当前使用上游引用；检测镜像源后可在此切换。'}
                       </p>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 rounded-md border border-border/70 bg-background/60 p-2">
+                      <div className="min-w-0">
+                        <Label htmlFor="image-export-tls" className="text-[11px] text-muted-foreground">
+                          校验 TLS 证书
+                        </Label>
+                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                          自签/内网 registry 可关闭；关闭后跳过证书校验，仅建议在受信网络使用。
+                        </p>
+                      </div>
+                      <Switch
+                        id="image-export-tls"
+                        checked={tlsVerify}
+                        onCheckedChange={setTlsVerify}
+                        disabled={!isTagValid || inspectingPlatforms || exporting || exportDisabled}
+                        aria-label="校验 TLS 证书"
+                      />
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button

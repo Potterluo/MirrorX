@@ -20,6 +20,7 @@ export interface ImageSearchQuery {
 export const imageKeys = {
   all: ['images'] as const,
   sources: () => [...imageKeys.all, 'sources'] as const,
+  registryTlsDefaults: () => [...imageKeys.all, 'registry-tls-defaults'] as const,
   search: (params: ImageSearchQuery) => [...imageKeys.all, 'search', params] as const,
   tags: (reference: string) => [...imageKeys.all, 'tags', reference] as const,
 };
@@ -30,6 +31,20 @@ export function useImageSources(enabled = true) {
     queryFn: () => apiClient.listImageSources(),
     enabled,
     staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
+
+/** Configured registry host -> TLS verification default (from /registries). */
+export function useRegistryTlsDefaults(enabled = true) {
+  return useQuery<Record<string, boolean>>({
+    queryKey: imageKeys.registryTlsDefaults(),
+    queryFn: async () => {
+      const data = await apiClient.listRegistries();
+      return Object.fromEntries(data.items.map((item) => [item.id, item.tls_verify !== false]));
+    },
+    enabled,
+    staleTime: 60_000,
     retry: false,
   });
 }

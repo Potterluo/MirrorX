@@ -119,6 +119,26 @@ def _skopeo_prefix() -> list[str]:
     return cmd
 
 
+_TLS_HINT = "该 registry 可能使用自签证书或不受当前系统信任的证书；可在离线导出选项中关闭 TLS 校验（tls_verify=false）后重试。"
+_TLS_ERROR_MARKERS = (
+    "x509:",
+    "tls: failed to verify certificate",
+    "failed to verify certificate",
+    "certificate signed by unknown authority",
+    "certificate is valid for",
+    "certificate has expired",
+    "tls handshake",
+)
+
+
+def _tls_error_hint(message: str) -> str:
+    """Append an actionable hint when skopeo fails due to certificate trust."""
+    lower = message.lower()
+    if any(marker in lower for marker in _TLS_ERROR_MARKERS) and "关闭 TLS 校验" not in message:
+        return f"{message} {_TLS_HINT}"
+    return message
+
+
 async def _run_skopeo_copy(ctx, source: str, oci_dir: Path, tls_verify: bool, platform: str | None = None) -> None:
     selected = clean_platform(platform)
     cmd = _skopeo_prefix() + ["copy"]
@@ -137,7 +157,9 @@ async def _run_skopeo_copy(ctx, source: str, oci_dir: Path, tls_verify: bool, pl
     cmd.extend([f"docker://{source}", f"oci:{oci_dir}"])
     code, _, tail = await _stream_process(cmd, ctx)
     if code != 0:
-        raise RuntimeError(f"skopeo copy failed (exit {code}): {tail[:600] or 'unknown error'}")
+        raise RuntimeError(
+            _tls_error_hint(f"skopeo copy failed (exit {code}): {tail[:600] or 'unknown error'}")
+        )
 
 
 async def _run_skopeo_inspect(ctx, oci_dir: Path) -> bytes:
@@ -203,7 +225,7 @@ async def inspect_image_platforms(reference: str, tls_verify: bool = True) -> li
         if not detail:
             detail = (stdout or b"").decode("utf-8", errors="replace").strip()
         detail = " | ".join(detail.splitlines()[-3:])[:600] or "未知错误"
-        raise PlatformProbeError(f"探测镜像架构失败（退出码 {code}）：{detail}")
+        raise PlatformProbeError(_tls_error_hint(f"探测镜像架构失败（退出码 {code}）：{detail}"))
     try:
         data = json.loads((stdout or b"").decode("utf-8"))
     except (UnicodeError, ValueError) as exc:
@@ -467,7 +489,7 @@ async def run_image_bundle_export(task, ctx) -> dict:
             ctx.emit("[mirrorx] 离线镜像包导出已取消")
             raise
         except Exception as exc:
-            message = str(exc)[:1200]
+            message = _tls_error_hint(str(exc)[:1200])
             _cleanup_partial_bundle(root, bundle_name)
             ctx.emit(f"[mirrorx] 离线镜像包导出失败：{message}")
             return {"success": False, "error": message}

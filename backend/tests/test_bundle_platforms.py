@@ -383,3 +383,61 @@ def test_bundle_platforms_api_probe_error_returns_502(client, monkeypatch):
     )
     assert response.status_code == 502
     assert response.json()["detail"] == "探测镜像架构失败（退出码 1）：unauthorized"
+
+
+# ── export TLS switch metadata and x509 hints (issue #13) ─────────────────
+
+
+def test_create_export_task_persists_real_tls_values(db_session, bundle_env):
+    created = image_service.create_export_task(
+        db_session,
+        ImageExportRequest(source_image="registry.example.internal/team/app:v1", tls_verify=False),
+    )
+    task = db_session.get(SyncTask, created["task"]["id"])
+    assert task.src_tls_verify is False and task.dest_tls_verify is False
+    assert task.spec["tls_verify"] is False
+    assert created["task"]["src_tls_verify"] is False
+    assert created["task"]["dest_tls_verify"] is False
+
+    secure = image_service.create_export_task(
+        db_session,
+        ImageExportRequest(source_image="docker.io/library/nginx:latest"),
+    )
+    secure_task = db_session.get(SyncTask, secure["task"]["id"])
+    assert secure_task.src_tls_verify is True and secure_task.dest_tls_verify is True
+    assert secure["task"]["src_tls_verify"] is True
+
+
+def test_tls_error_hint_is_added_once():
+    raw = "skopeo copy failed (exit 1): x509: certificate is valid for ingress.local, not registry.example.internal"
+    hinted = image_ops._tls_error_hint(raw)
+    assert "关闭 TLS 校验" in hinted and raw in hinted
+    assert image_ops._tls_error_hint(hinted) == hinted
+    assert image_ops._tls_error_hint("镜像不存在") == "镜像不存在"
+
+
+@pytest.mark.asyncio
+async def test_inspect_image_platforms_x509_error_suggests_disabling_tls(monkeypatch):
+    async def fake_exec(*cmd, **kwargs):
+        return FakeProbeProc(
+            stderr=b'Get "https://registry.example.internal/v2/": tls: failed to verify certificate: x509: certificate is valid for ingress.local',
+            returncode=1,
+        )
+
+    monkeypatch.setattr(image_ops.asyncio, "create_subprocess_exec", fake_exec)
+    with pytest.raises(image_ops.PlatformProbeError) as excinfo:
+        await image_ops.inspect_image_platforms("registry.example.internal/team/app:v1", tls_verify=True)
+    assert "探测镜像架构失败" in str(excinfo.value)
+    assert "关闭 TLS 校验" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_copy_x509_error_suggests_disabling_tls(monkeypatch):
+    async def fake_stream(cmd, ctx, *, capture_stdout=False):
+        return 1, "", "tls: failed to verify certificate: x509: certificate signed by unknown authority"
+
+    monkeypatch.setattr(image_ops, "_stream_process", fake_stream)
+    with pytest.raises(RuntimeError) as excinfo:
+        await image_ops._run_skopeo_copy(OperationContext(1), "registry.example.internal/team/app:v1", Path("oci"), True)
+    assert "skopeo copy failed" in str(excinfo.value)
+    assert "关闭 TLS 校验" in str(excinfo.value)

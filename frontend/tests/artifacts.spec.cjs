@@ -505,6 +505,26 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByRole("tab", { name: /本地模型库/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  test("export TLS switch drives platform probing and bundle export on self-signed registries", async ({ page }) => {
+    const state = await mockApi(page);
+    await page.goto("/#/images");
+    const search = page.getByPlaceholder("搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…");
+    await search.fill("nginx");
+    const result = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    await expect(result).toBeVisible();
+    await result.click();
+    const tlsSwitch = page.getByRole("switch", { name: "校验 TLS 证书" });
+    await expect(tlsSwitch).toBeChecked();
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundle-platforms" && req.search.includes("tls_verify=true"))).toBe(true);
+    await tlsSwitch.click();
+    await expect(tlsSwitch).not.toBeChecked();
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundle-platforms" && req.search.includes("tls_verify=false"))).toBe(true);
+    await page.getByRole("button", { name: "导出离线包 tar", exact: true }).click();
+    await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/images/bundles/export")).toBe(true);
+    const exported = state.requests.find((req) => req.method === "POST" && req.path === "/api/images/bundles/export");
+    expect(exported.body.tls_verify).toBe(false);
+  });
+
   test("selecting a tag automatically probes sources and then architectures", async ({ page }) => {
     const state = await mockApi(page);
     const availabilityTags = [];

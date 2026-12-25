@@ -71,6 +71,7 @@ def _tree_bytes(local_dir: str, *, include_hidden: bool = True) -> int:
 _INTERNAL_DIRS = {".cache", ".msc", ".mv", "._____temp", "__pycache__"}
 _MARKER_FILE = ".mirrorx.json"
 _INTEGRITY_MANIFEST_FILE = ".mirrorx-integrity.json"
+_TEMP_ARTIFACT_SUFFIXES = (".incomplete", ".part", ".tmp")
 
 
 def _final_tree_bytes(local_dir: str) -> int:
@@ -95,8 +96,37 @@ def _final_tree_bytes(local_dir: str) -> int:
     return total
 
 
+def _is_temp_artifact(filename: str) -> bool:
+    """True for in-progress SDK/tool temp files (never counted as delivered files)."""
+    return filename.lower().endswith(_TEMP_ARTIFACT_SUFFIXES)
+
+
+def _leftover_temp_files(local_dir: str) -> list[str]:
+    """Visible temp files left in the delivered tree (excludes internal SDK caches)."""
+    found: list[str] = []
+    for root, dirs, names in os.walk(local_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in _INTERNAL_DIRS]
+        for filename in names:
+            if root == local_dir and (
+                filename == _MARKER_FILE
+                or filename == _INTEGRITY_MANIFEST_FILE
+                or filename.startswith(f"{_INTEGRITY_MANIFEST_FILE}.")
+            ):
+                continue
+            if not _is_temp_artifact(filename):
+                continue
+            full = os.path.join(root, filename)
+            try:
+                if not os.path.isfile(full):
+                    continue
+            except OSError:
+                continue
+            found.append(os.path.relpath(full, local_dir).replace(os.sep, "/"))
+    return sorted(found)
+
+
 def _model_files(local_dir: str) -> dict[str, int]:
-    """Return completed model files (relative path -> bytes), excluding SDK caches/markers."""
+    """Return completed model files (relative path -> bytes), excluding SDK caches/markers/temp files."""
     files: dict[str, int] = {}
     for root, dirs, names in os.walk(local_dir, followlinks=False):
         dirs[:] = [d for d in dirs if d not in _INTERNAL_DIRS]
@@ -106,6 +136,8 @@ def _model_files(local_dir: str) -> dict[str, int]:
                 or filename == _INTEGRITY_MANIFEST_FILE
                 or filename.startswith(f"{_INTEGRITY_MANIFEST_FILE}.")
             ):
+                continue
+            if _is_temp_artifact(filename):
                 continue
             full = os.path.join(root, filename)
             try:
@@ -187,6 +219,18 @@ class ProgressMonitor(threading.Thread):
             self.sample()
         except Exception:
             pass
+        leftovers = _leftover_temp_files(self.local_dir)
+        if leftovers:
+            with self._lock:
+                self.emit(
+                    {
+                        "type": "warning",
+                        "message": (
+                            f"下载目录中发现 {len(leftovers)} 个未完成的临时文件残留（如 {leftovers[0]}），"
+                            "未计入已完成文件；可能是上次下载中断留下的，请检查后清理。"
+                        ),
+                    }
+                )
         return _final_tree_bytes(self.local_dir)
 
 

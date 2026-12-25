@@ -268,6 +268,10 @@ async def run_model_pull(task, ctx) -> dict:
                     ctx.emit(
                         f"[mirrorx] 文件完成：{_redact(relative, token)}（{size} 字节，耗时 {elapsed:.1f}s）"
                     )
+            elif etype == "warning":
+                warning = _redact(str(event.get("message") or "").strip(), token)
+                if warning:
+                    ctx.emit(f"[mirrorx] 警告：{warning[:500]}")
             elif etype == "done":
                 done_event = event
                 actual = max(0, int(event.get("bytes_downloaded") or 0))

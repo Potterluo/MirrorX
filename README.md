@@ -179,6 +179,12 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 - **worker 原始日志**：SDK 的 stderr 仍在 `STATE_DIR/logs/model-<task_id>.log`，新增 `GET /api/tasks/{task_id}/logs/file` 直接下载该文件（文本附件，`mirrorx-task-<id>-worker.log`）；模型下载任务详情 Drawer 的日志面板提供「下载日志」按钮。普通执行输出仍通过 `GET /api/tasks/{task_id}/logs` / SSE 获取。
 - **日志持久化失败可见**：运行日志镜像写入数据库失败不再静默，会打印 warning；失败次数计入任务 `result.log_persistence_failures` 并附带 `result.log_warning` 提醒日志可能不完整。
 
+### 离线镜像包导出 TLS
+
+- 镜像搜索的「离线导出」面板新增「校验 TLS 证书」开关；默认值：受管 registry 跟随 `/api/registries` 的 `tls_verify`，未配置的主机按本地/私网/单标签名默认关闭、公网默认开启。切换开关会清空旧架构列表并自动按新设置重新探测。
+- 架构探测 `GET /api/images/bundle-platforms` 与导出 `POST /api/images/bundles/export` 都使用该开关的 `tls_verify`；导出的任务记录 `src_tls_verify` / `dest_tls_verify` 反映实际值（不再恒为 `true`）。
+- 探测架构或导出遇到 `x509:` / 证书不受信任错误时，错误信息会提示该 registry 可能使用自签证书，可在导出选项中关闭 TLS 校验（`tls_verify=false`）后重试。关闭校验仅建议在受信网络或自签环境使用。
+
 ### 公告文件挂载（Kubernetes）
 
 公告接口每次请求都会重新读取 `ANNOUNCEMENT_PATH`，但 **`hostPath: type: File` 单文件 bind mount + NFS 时，宿主机侧更新文件后容器内可能因 NFS 属性缓存仍看到旧内容**（这是挂载层行为，不是接口缓存）。这种挂载方式下更新公告后需要 `kubectl rollout restart deployment/mirrorx -n mirrorx`。

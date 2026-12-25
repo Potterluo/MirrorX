@@ -407,6 +407,8 @@ curl -sS "$MIRRORX_URL/api/tasks/41/logs?limit=50"
 
 Model download tasks also have a raw worker (SDK stderr) log under `STATE_DIR/logs/model-<task_id>.log`: `GET /api/tasks/{task_id}/logs/file` returns it as a text attachment (`mirrorx-task-<id>-worker.log`) or 404 when absent. Download `output` includes a time-throttled progress heartbeat (at least every 10 seconds plus 10% milestones) and file-completion lines; use `MODEL_HF_DISCOVERY_ENDPOINT` / `MODEL_MODELSCOPE_DISCOVERY_ENDPOINT` when the download mirror lacks public discovery APIs (empty falls back to the download endpoint config).
 
+Image export TLS: the Web export panel exposes a **Verify TLS certificate** switch (private/self-signed registries default off, public hosts on). It is passed as `tls_verify` to `GET /api/images/bundle-platforms` and `POST /api/images/bundles/export`; export task `src_tls_verify`/`dest_tls_verify` reflect the selected value. Certificate errors (`x509` / certificate verification) include a hint to disable TLS verification for self-signed registries.
+
 ### Live output
 
 ```bash
