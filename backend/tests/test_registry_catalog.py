@@ -735,7 +735,8 @@ def test_auth_file_malformed_entry_is_ignored(tmp_path, monkeypatch):
         registry_catalog.discover_registry(host, transport=httpx.MockTransport(handler))
     )
     assert result.errors == []
-    assert seen == [""]
+    # Empty /v2/_catalog is followed by one anonymous Harbor systeminfo probe.
+    assert seen == ["", ""]
 
 
 # ── Refresh + merge flow (bundle_service) ──────────────────────
@@ -1091,8 +1092,9 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
     response = client.post("/api/registries/refresh")
     assert response.status_code == 200
     payload = response.json()
-    assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories", "skipped_known_repositories"}
+    assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories", "skipped_known_repositories", "excluded_repositories"}
     assert payload["skipped_known_repositories"] == 0
+    assert payload["excluded_repositories"] == 0
     assert payload["refreshed"] == 2
     assert payload["errors"] == []
     assert payload["repositories"] == 1
@@ -1131,6 +1133,50 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
     assert scoped_payload["refreshed"] == 2
     assert scoped_payload["repositories"] == 1
     assert scoped_payload["errors"] == []
+
+
+def test_harbor_cache_repositories_are_excluded_by_default(tmp_path, monkeypatch):
+    _base_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(settings, "REGISTRY_CATALOG_EXCLUDE_REPOSITORIES", "*/cache")
+    artifact_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.raw_path.decode("ascii").split("?", 1)[0]
+        if path == "/v2/_catalog":
+            return httpx.Response(404, json={})
+        if path == "/api/v2.0/systeminfo":
+            return httpx.Response(200, json={"harbor_version": "v2.10.0"})
+        if path == "/api/v2.0/projects":
+            return httpx.Response(200, json=[{"name": "library"}])
+        if path == "/api/v2.0/projects/library/repositories":
+            return httpx.Response(
+                200,
+                json=[
+                    {"name": "library/alpine"},
+                    {"name": "library/build/cache"},
+                    {"name": "library/app-cache"},
+                ],
+            )
+        if path.endswith("/artifacts"):
+            artifact_paths.append(path)
+            if path == "/api/v2.0/projects/library/repositories/build%252Fcache/artifacts":
+                return httpx.Response(200, json=[{"tags": [{"name": "a" * 64}]}])
+            return httpx.Response(200, json=[{"tags": [{"name": "latest"}]}])
+        return httpx.Response(404, json={})
+
+    result = asyncio.run(registry_catalog.discover_registry("harbor.example.com", transport=httpx.MockTransport(handler)))
+    assert result.repositories == ["library/alpine", "library/app-cache"]
+    assert result.tags == {"library/alpine": ["latest"], "library/app-cache": ["latest"]}
+    assert result.excluded_repositories == 1
+    assert result.errors == []
+    assert not any("build%252Fcache" in path for path in artifact_paths)
+
+    # Explicit empty configuration disables filtering (same semantics as Argus).
+    monkeypatch.setattr(settings, "REGISTRY_CATALOG_EXCLUDE_REPOSITORIES", "")
+    result2 = asyncio.run(registry_catalog.discover_registry("harbor.example.com", transport=httpx.MockTransport(handler)))
+    assert result2.repositories == ["library/alpine", "library/build/cache", "library/app-cache"]
+    assert result2.excluded_repositories == 0
+    assert "library/build/cache" in result2.tags and result2.tags["library/build/cache"] == ["a" * 64]
 
 
 # ── Bundle timestamps (naive UTC -> aware ISO) ────────────────

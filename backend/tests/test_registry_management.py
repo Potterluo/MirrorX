@@ -44,3 +44,25 @@ def test_configured_registries_accepts_json_and_ignores_bad_values(db_session, m
     ]
     monkeypatch.setattr(settings, "MANAGED_REGISTRIES", "[not-json")
     assert bundle_service.configured_registries() == []
+
+
+def test_cached_cache_repositories_are_hidden_from_browsing(db_session, monkeypatch):
+    from app.features.models.orm import RegistryImage
+
+    monkeypatch.setattr(settings, "MANAGED_REGISTRIES", "harbor.example.com")
+    monkeypatch.setattr(settings, "REGISTRY_CATALOG_EXCLUDE_REPOSITORIES", "*/cache")
+    db_session.add_all(
+        [
+            RegistryImage(registry="harbor.example.com", repository="team/app", tag="v1", source="catalog"),
+            RegistryImage(registry="harbor.example.com", repository="team/app/cache", tag="sha256:abc", source="catalog"),
+            RegistryImage(registry="harbor.example.com", repository="team/app-cache", tag="v1", source="catalog"),
+        ]
+    )
+    db_session.commit()
+    registries = bundle_service.list_registries(db_session)["items"]
+    assert len(registries) == 1 and registries[0]["count"] == 2
+    images = bundle_service.list_registry_images(db_session, registry="harbor.example.com")
+    assert [item["repository"] for item in images["items"]] == ["team/app", "team/app-cache"]
+    assert images["total"] == 2
+    monkeypatch.setattr(settings, "REGISTRY_CATALOG_EXCLUDE_REPOSITORIES", "")
+    assert bundle_service.list_registry_images(db_session, registry="harbor.example.com")["total"] == 3

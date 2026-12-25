@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.features.images.bundle_schemas import ImageExportRequest, clean_platform
-from app.features.images.registry_catalog import _is_local_registry, discover_registry
+from app.features.images.registry_catalog import _is_local_registry, discover_registry, is_excluded_repository
 from app.features.models.orm import ImageBundle, RegistryImage
 from app.features.sync.discovery import DiscoveryError, list_tags
 from app.features.tasks.models import SyncTask
@@ -306,7 +306,7 @@ def list_registries(db: Session) -> dict[str, Any]:
             continue
         registry = _registry_key(row.registry)
         repository = row.repository or ""
-        if not registry or not repository or registry not in configured_set:
+        if not registry or not repository or registry not in configured_set or is_excluded_repository(repository):
             continue
         entries.setdefault(registry, set()).add((repository, row.tag or "latest"))
     items = []
@@ -338,7 +338,7 @@ def list_registry_images(db: Session, registry: str = "", q: str = "") -> dict[s
         reg = _registry_key(row.registry)
         repo = row.repository or ""
         tag = row.tag or "latest"
-        if not reg or not repo or reg not in configured_set or (wanted and reg != wanted):
+        if not reg or not repo or reg not in configured_set or (wanted and reg != wanted) or is_excluded_repository(repo):
             continue
         key = (reg, repo, tag)
         if key in entries:
@@ -417,6 +417,7 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
     touched_repo_refs: set[str] = set()
     registries_checked = 0
     discovered_repositories = 0
+    excluded_repositories = 0
     for reg in targets:
         registries_checked += 1
         try:
@@ -428,6 +429,7 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
         for repo in discovery.repositories:
             touched_repo_refs.add(f"{registry_id}/{repo}")
         discovered_repositories += len(discovery.repositories)
+        excluded_repositories += int(getattr(discovery, "excluded_repositories", 0) or 0)
         for error in discovery.errors:
             errors.append({str(key): str(value)[:300] for key, value in error.items()})
         for repo, tags in discovery.tags.items():
@@ -445,4 +447,5 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
         "registries_checked": registries_checked,
         "discovered_repositories": discovered_repositories,
         "skipped_known_repositories": 0,
+        "excluded_repositories": excluded_repositories,
     }

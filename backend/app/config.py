@@ -149,6 +149,12 @@ class Settings(BaseSettings):
     # repositories per registry so a huge catalog cannot stall the HTTP request
     # or hammer the registry with hundreds of tags/list calls.
     REGISTRY_CATALOG_MAX_TAG_REPOSITORIES: int = 30
+    # Repository-name globs hidden from catalog browsing (comma/whitespace
+    # separated; * and ? supported, * may cross /; case-insensitive). The
+    # default mirrors Argus's Harbor default: hide buildkit/build-cache
+    # repositories whose tags are content digests rather than pullable tags.
+    # Set an empty string to disable filtering.
+    REGISTRY_CATALOG_EXCLUDE_REPOSITORIES: str = "*/cache"
     # Page sizes requested via the Registry v2 `n` query parameter.
     REGISTRY_CATALOG_REPO_PAGE_SIZE: int = 100
     REGISTRY_CATALOG_TAG_PAGE_SIZE: int = 1000

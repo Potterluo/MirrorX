@@ -261,6 +261,9 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       } else if ((discovered ?? 0) === 0) {
         notice += '。该 Registry 当前没有可枚举的镜像。';
       }
+      if ((result.excluded_repositories ?? 0) > 0) {
+        notice += `；已过滤 ${result.excluded_repositories} 个构建缓存仓库（默认 */cache）。`;
+      }
       setRegistryNotice(notice);
       if (result.errors.length) toast.error(`部分 Registry 刷新失败：${result.errors[0].error}`);
       else toast.success('Registry 目录与标签已刷新');

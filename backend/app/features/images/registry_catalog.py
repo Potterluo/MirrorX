@@ -35,6 +35,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Mapping
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
@@ -70,6 +71,41 @@ _LOCAL_HOST_SUFFIXES = (
 )
 
 _MAX_ERROR_LEN = 300
+
+
+@lru_cache(maxsize=16)
+def _compile_exclusion_patterns(raw: str) -> tuple[re.Pattern[str], ...]:
+    patterns: list[re.Pattern[str]] = []
+    for token in re.split(r"[,;\s]+", (raw or "").strip()):
+        if not token:
+            continue
+        parts: list[str] = []
+        for char in token:
+            if char == "*":
+                parts.append(".*")
+            elif char == "?":
+                parts.append(".")
+            else:
+                parts.append(re.escape(char))
+        try:
+            patterns.append(re.compile(r"(?i)^" + "".join(parts) + r"$"))
+        except re.error:
+            continue
+    return tuple(patterns)
+
+
+def is_excluded_repository(repository: str) -> bool:
+    """Whether a repository name matches the configured exclusion globs.
+
+    Mirrors Argus's Harbor default (``*/cache``): buildkit/build-cache
+    repositories contain many sha256 tags that are not pullable versions.
+    Matching is case-insensitive and ``*`` may cross ``/``.
+    """
+    name = (repository or "").strip()
+    if not name:
+        return False
+    patterns = _compile_exclusion_patterns(settings.REGISTRY_CATALOG_EXCLUDE_REPOSITORIES or "")
+    return any(pattern.match(name) for pattern in patterns)
 
 
 class RegistryCatalogError(Exception):
@@ -330,6 +366,7 @@ class CatalogDiscovery:
     errors: list[dict[str, str]] = field(default_factory=list)
     base_url: str = ""
     scheme: str = ""
+    excluded_repositories: int = 0
 
 
 # ── Client ─────────────────────────────────────────────────────
@@ -754,6 +791,7 @@ async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscove
         page += 1
 
     repositories: list[str] = []
+    excluded_seen: set[str] = set()
     for project in project_names:
         if len(repositories) >= max_repositories:
             break
@@ -783,7 +821,14 @@ async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscove
                 if not isinstance(name, str) or not name:
                     continue
                 full = name if name.startswith(project + "/") else f"{project}/{name}"
-                if not _REPO_PATH_RE.fullmatch(full) or full in repositories:
+                if not _REPO_PATH_RE.fullmatch(full):
+                    continue
+                if is_excluded_repository(full):
+                    if full not in excluded_seen:
+                        excluded_seen.add(full)
+                        result.excluded_repositories += 1
+                    continue
+                if full in repositories:
                     continue
                 if len(repositories) >= max_repositories:
                     break
@@ -889,6 +934,13 @@ async def discover_registry(
             # Some Harbor deployments answer /v2/_catalog with an empty list
             # instead of an error; use the project/repository API in that case.
             return await _discover_harbor(client, result)
+        kept_repositories: list[str] = []
+        for repository in repositories:
+            if is_excluded_repository(repository):
+                result.excluded_repositories += 1
+            else:
+                kept_repositories.append(repository)
+        repositories = kept_repositories
         result.repositories = list(repositories)
         result.base_url = client.base_url
         result.scheme = client.scheme

@@ -117,7 +117,7 @@ async function mockApi(page) {
     if (path === "/api/images/bundles/export" && method === "POST") return json({ task: makeTask({ id: 901, kind: "image_bundle_export", last_status: "queued", source_image: body.source_image }), bundle_name: "vllm-ascend" }, 201);
     if (path === "/api/registries/refresh" && method === "POST") {
       state.registryRefreshed = true;
-      return json({ refreshed: 2, repositories: 2, registries_checked: 1, discovered_repositories: 1, errors: [] });
+      return json({ refreshed: 2, repositories: 2, registries_checked: 1, discovered_repositories: 1, errors: [], excluded_repositories: 1 });
     }
     if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: state.registryRefreshed ? 3 : 2, configured: true, source: "configured", tls_verify: true }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured", tls_verify: true }], total: 2 });
     if (path === "/api/registries/harbor.example.com/images" && method === "GET") return json({ items: [], total: 0, registry: "harbor.example.com" });
@@ -230,6 +230,7 @@ test.describe("MirrorX artifact console", () => {
     await page.getByRole("button", { name: "刷新 Registry 目录与标签" }).click();
     await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/registries/refresh")).toBe(true);
     await expect(page.getByText(/已检查 1 个受管 Registry，发现 1 个仓库/)).toBeVisible();
+    await expect(page.getByText(/已过滤 1 个构建缓存仓库/)).toBeVisible();
     await expect(page.getByText("ascend/new-repo").first()).toBeVisible();
     await page.locator("table.ledger tbody tr").filter({ hasText: "ascend/vllm-ascend" }).getByRole("button", { name: "同步", exact: true }).click();
     const syncDialog = page.getByRole("dialog", { name: "新建镜像摆渡任务" });
