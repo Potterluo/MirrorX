@@ -335,8 +335,10 @@ test.describe("MirrorX artifact console", () => {
     await expect.poll(() => state.requests.some((req) => req.path === "/api/images/search" && req.search.includes("q=nginx"))).toBe(true);
     const result = page.locator('[data-image-ref="docker.io/library/nginx"]');
     await expect(result).toBeVisible();
+    await expect(page.locator('[data-source-icon="docker"]').first()).toBeVisible();
     await result.click();
     await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:latest");
+    await expect(page.locator('[data-source-icon="docker"]').first()).toBeVisible();
     await expect(page.getByRole("combobox", { name: "导出源" })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "导出源" })).toContainText("上游引用");
     await page.getByRole("button", { name: "探测架构", exact: true }).click();

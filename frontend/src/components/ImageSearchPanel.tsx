@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner';
 
 import { apiClient } from '@/api/client';
+import { ImageSourceIcon } from '@/components/ImageSourceIcon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -42,7 +43,7 @@ import {
   useImageTags,
 } from '@/hooks/useImageSearch';
 import { cn } from '@/lib/utils';
-import type { ImageAvailabilitySource, ImageSearchItem, SyncTask } from '@/types';
+import type { ImageAvailabilitySource, ImageSearchItem, ImageSourceInfo, SyncTask } from '@/types';
 
 // One backend request fetches the largest page supported by the API. The Web
 // UI then filters the loaded results by source locally; it never paginates.
@@ -146,11 +147,13 @@ function AvailabilityRow({
 
 function ResultCard({
   item,
+  source,
   active,
   onSelect,
   layout = 'dialog',
 }: {
   item: ImageSearchItem;
+  source?: ImageSourceInfo;
   active: boolean;
   onSelect: () => void;
   layout?: 'dialog' | 'page';
@@ -215,6 +218,7 @@ function ResultCard({
         <div className="result-actions flex-wrap">
           <span className="result-provider">
             <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+              <ImageSourceIcon source={source} sourceId={item.source} registry={item.registry} name={item.source_name} className="size-3" />
               {item.source_name}
             </Badge>
             {item.latest_tag ? (
@@ -262,6 +266,7 @@ function ResultCard({
             </Badge>
           ) : null}
           <Badge variant="outline" className="shrink-0 font-normal">
+            <ImageSourceIcon source={source} sourceId={item.source} registry={item.registry} name={item.source_name} className="size-3" />
             {item.source_name}
           </Badge>
         </div>
@@ -373,6 +378,7 @@ export function ImageSearchPanel({
   const checkMutation = useImageAvailability();
 
   const sources = sourcesQuery.data?.sources ?? [];
+  const sourceById = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
   const searchData = searchQuery.data;
   const results = searchData?.results ?? [];
   const allResults = useMemo(() => {
@@ -795,6 +801,11 @@ export function ImageSearchPanel({
                         : 'bg-background text-muted-foreground hover:bg-secondary hover:text-foreground',
                     )}
                   >
+                    {tab.id === 'all' ? (
+                      <LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ImageSourceIcon source={sourceById.get(tab.id)} sourceId={tab.id} name={tab.name} />
+                    )}
                     {tab.name}
                     <span
                       className={cn(
@@ -876,6 +887,7 @@ export function ImageSearchPanel({
                 <ResultCard
                   key={`${item.source}:${item.reference}`}
                   item={item}
+                  source={sourceById.get(item.source)}
                   layout={layout}
                   active={
                     selected?.source === item.source &&
@@ -954,6 +966,7 @@ export function ImageSearchPanel({
                 </code>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge variant="outline" className="font-normal">
+                    <ImageSourceIcon source={sourceById.get(selected.source)} sourceId={selected.source} registry={selected.registry} name={selected.source_name} />
                     {selected.source_name}
                   </Badge>
                   {selected.official ? (
