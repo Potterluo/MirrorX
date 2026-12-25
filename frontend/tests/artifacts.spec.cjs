@@ -133,7 +133,7 @@ test.describe("MirrorX artifact console", () => {
     await page.goto("/#/tasks");
     await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
     await page.getByRole("button", { name: "镜像", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "镜像" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "镜像", exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/images$/);
     await page.getByRole("button", { name: "模型", exact: true }).click();
     await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
@@ -302,7 +302,7 @@ test.describe("MirrorX artifact console", () => {
   test("image search tab is driven by the top search input and calls the live image search API", async ({ page }) => {
     const state = await mockApi(page);
     await page.goto("/#/images");
-    await expect(page.getByRole("heading", { name: "镜像" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "镜像", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "新任务", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "新任务", exact: true }).click();
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
