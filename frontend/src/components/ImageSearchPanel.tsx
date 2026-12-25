@@ -52,6 +52,7 @@ const EXTERNAL_SEARCH_DEBOUNCE_MS = 350;
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const UNKNOWN_LATENCY = Number.POSITIVE_INFINITY;
 const ALL_PLATFORMS = '__all__';
+const UPSTREAM_SOURCE = '__upstream__';
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
@@ -433,6 +434,8 @@ export function ImageSearchPanel({
   const effectiveImage = selected
     ? selectedAvailability?.image ?? `${selected.reference}:${tag.trim()}`
     : '';
+  const availableMirrors = (checkMutation.data?.results ?? []).filter((row) => row.available === true);
+  const exportSourceValue = selectedAvailability?.id ?? UPSTREAM_SOURCE;
   const canPick = !!selected && isTagValid;
 
   function clearSelection() {
@@ -1113,6 +1116,33 @@ export function ImageSearchPanel({
                         </div>
                         <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">可选架构；不选则导出全部。</p>
                       </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="image-export-source" className="text-[11px] text-muted-foreground">导出源</Label>
+                      <Select
+                        value={exportSourceValue}
+                        onValueChange={(value) => setChosenSourceId(value === UPSTREAM_SOURCE ? null : value)}
+                        disabled={!isTagValid || inspectingPlatforms || exporting || exportDisabled}
+                      >
+                        <SelectTrigger id="image-export-source" className="w-full" aria-label="导出源">
+                          <SelectValue placeholder="上游引用" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={UPSTREAM_SOURCE}>上游引用</SelectItem>
+                          {availableMirrors.map((row) => (
+                            <SelectItem key={row.id} value={row.id}>
+                              {row.name} · {row.image}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-[11px] leading-4 text-muted-foreground">
+                        {selectedAvailability
+                          ? `使用 ${selectedAvailability.name}：${effectiveImage}`
+                          : availableMirrors.length
+                            ? '当前使用上游引用；可切换已检测到的可用镜像源。'
+                            : '当前使用上游引用；检测镜像源后可在此切换。'}
+                      </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button

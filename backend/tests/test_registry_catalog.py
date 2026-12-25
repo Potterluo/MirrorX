@@ -895,7 +895,7 @@ def test_refresh_discovers_configured_registry_with_real_http_registry_v2(db_ses
 
 
 def test_refresh_merges_known_refs_skopeo_tags_and_catalog_discovery(db_session, monkeypatch, tmp_path):
-    _base_settings(monkeypatch, tmp_path, managed="good.example.com, bad.example.com")
+    _base_settings(monkeypatch, tmp_path, managed="good.example.com, bad.example.com, known.example.com")
     monkeypatch.setattr(settings, "REGISTRY_CATALOG_INSECURE", False)
     _task(db_session, source="known.example.com/team/app:v1", target="known.example.com/team/app:v2")
     _bundle(db_session, "known.example.com/team/bundle:1.0", name="known-bundle")
@@ -979,8 +979,8 @@ def test_refresh_merges_known_refs_skopeo_tags_and_catalog_discovery(db_session,
         "label": "known.example.com",
         "online": True,
         "count": 6,
-        "configured": False,
-        "source": "known",
+        "configured": True,
+        "source": "configured+known",
     }
     assert registries["good.example.com"]["count"] == 5
     assert registries["good.example.com"]["configured"] is True
@@ -1162,11 +1162,12 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
     assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories", "skipped_known_repositories"}
     assert payload["skipped_known_repositories"] == 0
     assert payload["refreshed"] == 4  # 2 skopeo + 2 catalog
-    assert payload["errors"] == [{"registry": "known.example.com", "error": "HTTP 401"}]
+    # Non-configured known registries are not crawled for _catalog.
+    assert payload["errors"] == []
     assert payload["repositories"] == 2
-    assert payload["registries_checked"] == 2
+    assert payload["registries_checked"] == 1
     assert payload["discovered_repositories"] == 1
-    assert discovery_calls == ["good.example.com", "known.example.com"]
+    assert discovery_calls == ["good.example.com"]
     assert isinstance(payload["errors"], list) and all(isinstance(item, dict) for item in payload["errors"])
 
     registries = client.get("/api/registries").json()

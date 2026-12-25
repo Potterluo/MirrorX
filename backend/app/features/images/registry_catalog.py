@@ -694,7 +694,8 @@ async def discover_registry(
         result.repositories = list(repositories)
         result.base_url = client.base_url
         result.scheme = client.scheme
-        for repository in repositories:
+        max_tag_repositories = max(1, int(settings.REGISTRY_CATALOG_MAX_TAG_REPOSITORIES))
+        for repository in repositories[:max_tag_repositories]:
             try:
                 tags = await client.list_tags(repository)
             except RegistryCatalogError as exc:

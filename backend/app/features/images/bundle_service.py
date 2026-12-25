@@ -481,18 +481,18 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
                 refreshed += 1
 
     # ---- Live Registry HTTP API v2 catalog discovery -----------------------
-    targets: list[str] = []
+    # Only managed/configured registries are safe to enumerate: known task
+    # references can point at public search mirrors/proxies (for example
+    # docker.1ms.run) whose /v2/_catalog may expose a huge proxy catalog and
+    # rate-limit aggressive crawling. Non-configured registries still have
+    # their known reference tags refreshed via skopeo below, but no catalog
+    # crawl is attempted for them.
+    configured = configured_registries()
+    configured_set = set(configured)
     if filter_registry:
-        # An explicit refresh is an explicit request to probe that registry,
-        # even when it only exists in the cache (not configured, no known ref).
-        targets = [filter_registry]
+        targets = [filter_registry] if filter_registry in configured_set else []
     else:
-        for host in configured_registries():
-            if host and host not in targets:
-                targets.append(host)
-        for reg in repos.values():
-            if reg not in targets:
-                targets.append(reg)
+        targets = [host for host in configured if host]
 
     # Repositories counted in ``repositories``: every known repository targeted
     # this run plus every repository enumerated by the catalog.

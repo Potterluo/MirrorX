@@ -233,7 +233,9 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTas
       if (typeof discovered === 'number') parts.push(`发现 ${discovered} 个仓库`);
       parts.push(`更新 ${result.refreshed} 个标签`);
       let notice = parts.join('，');
-      if (result.errors.length) {
+      if ((checked ?? 0) === 0) {
+        notice += '。当前 Registry 未加入 MANAGED_REGISTRIES，仅刷新已知引用的标签；加入受管列表后才支持 _catalog 目录发现。';
+      } else if (result.errors.length) {
         const first = result.errors[0];
         const scope = first.registry || first.repository || '';
         notice += `；${result.errors.length} 项失败${scope ? `（${scope}：${first.error}）` : `（${first.error}）`}`;

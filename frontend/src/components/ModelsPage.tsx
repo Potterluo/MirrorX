@@ -92,7 +92,10 @@ const DEFAULT_REVISION = (provider: Provider) => (provider === 'huggingface' ? '
 /** Radix Select 不接受空字符串作为 value，用哨兵值表示「全部」。 */
 const ALL_FILTER_VALUE = '__all__';
 /** 在线搜索页签空关键词时的快捷词。 */
-const QUICK_SEARCH_TERMS = ['Qwen', 'DeepSeek', 'Llama', 'Mistral', 'Gemma', 'GLM'] as const;
+const QUICK_SEARCH_TERMS = [
+  'Qwen', 'DeepSeek', 'Llama', 'Mistral', 'Gemma', 'GLM',
+  'vllm-ascend', 'vllm', 'sglang', 'cann', 'torch', 'python',
+] as const;
 
 /**
  * 热榜页签的本地过滤：只在已加载的热榜条目上按名称 / 仓库 / 组织（author）/
@@ -670,7 +673,6 @@ export function ModelsPage({
                 items={hotHfItems}
                 total={hotHf.items.length}
                 emptyText={hotQuery ? `Hugging Face 热榜中没有匹配「${hotQuery}」的模型` : 'Hugging Face 热榜暂无条目'}
-                notice={hotHf.notice}
                 onDownload={(item) => openDownload({ provider: 'huggingface', repo_id: item.id, revision: 'main', dir_name: item.name })}
               />
             ) : null}
@@ -682,7 +684,6 @@ export function ModelsPage({
                 items={hotMsItems}
                 total={hotMs.items.length}
                 emptyText={hotQuery ? `ModelScope 热榜中没有匹配「${hotQuery}」的模型` : 'ModelScope 热榜暂无条目'}
-                notice={hotMs.notice}
                 onDownload={(item) => openDownload({ provider: 'modelscope', repo_id: item.id, revision: 'master', dir_name: item.name })}
               />
             ) : null}

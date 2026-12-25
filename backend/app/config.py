@@ -145,6 +145,10 @@ class Settings(BaseSettings):
     # this many tags stored per repository.
     REGISTRY_CATALOG_MAX_REPOSITORIES: int = 500
     REGISTRY_CATALOG_MAX_TAGS: int = 2000
+    # Tags are fetched sequentially during one refresh; cap the number of
+    # repositories per registry so a huge catalog cannot stall the HTTP request
+    # or hammer the registry with hundreds of tags/list calls.
+    REGISTRY_CATALOG_MAX_TAG_REPOSITORIES: int = 30
     # Page sizes requested via the Registry v2 `n` query parameter.
     REGISTRY_CATALOG_REPO_PAGE_SIZE: int = 100
     REGISTRY_CATALOG_TAG_PAGE_SIZE: int = 1000

@@ -313,6 +313,8 @@ test.describe("MirrorX artifact console", () => {
     await expect(result).toBeVisible();
     await result.click();
     await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.io/library/nginx:latest");
+    await expect(page.getByRole("combobox", { name: "导出源" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "导出源" })).toContainText("上游引用");
     await page.getByRole("button", { name: "探测架构", exact: true }).click();
     await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundle-platforms" && req.search.includes("image="))).toBe(true);
     await page.getByRole("combobox", { name: "导出架构" }).click();
@@ -330,6 +332,8 @@ test.describe("MirrorX artifact console", () => {
     await page.getByRole("tab", { name: "Registry 浏览" }).click();
     await expect(page.getByText(/MANAGED_REGISTRIES/).first()).toBeVisible();
     await expect(page.getByText("配置 + 引用").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    await expect(page.locator("footer")).toBeVisible();
   });
 
   test("hash routing survives reload and keeps model sub-tabs addressable", async ({ page }) => {

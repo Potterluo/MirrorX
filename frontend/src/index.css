@@ -151,6 +151,13 @@
     font-size: 14px;
     line-height: 1.5;
     }
+  /* The console owns its scroll containers (task ledger / artifact pages).
+     Never let a tall result grid make the document scrollable and drag the
+     fixed footer off-screen. */
+  html, body, #root {
+    height: 100%;
+    overflow: hidden;
+  }
   html {
     @apply font-sans;
     scrollbar-width: thin;
