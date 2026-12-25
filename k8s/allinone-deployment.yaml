@@ -9,7 +9,14 @@ metadata:
   name: mirrorx-config
   namespace: mirrorx
 data:
-  DB_PATH: "/app/data/sync.db"
+  # SQLite WAL 必须放在节点本地盘或 Docker 原生卷上，禁止放在 NFS/CephFS/SMB。
+  # 该目录由下方 db 卷单独挂载到 /app/db；请先把旧库文件迁移到本地盘。
+  DB_PATH: "/app/db/sync.db"
+  # 镜像离线包等大文件可以放共享存储（/app/data 可以位于 NFS/CephFS）。
+  IMAGE_STORE_PATH: "/app/data/image-store"
+  # 可选公告：推荐挂载目录（ConfigMap 或 hostPath 目录），不要用 hostPath type: File
+  # 直接挂 NFS 单文件（更新宿主机文件后容器内可能仍是旧内容）。示例见 README。
+  # ANNOUNCEMENT_PATH: "/app/announcement/announcement.md"
   LOG_LEVEL: "INFO"
   DEFAULT_RETRY_COUNT: "3"
   # Total budget of a single sync attempt (read output + wait for process exit)
@@ -135,8 +142,14 @@ spec:
         - name: DEFAULT_TARGET_REGISTRY
           value: registry.example.com/your-project
         volumeMounts:
+        - name: db
+          mountPath: /app/db
         - name: data
           mountPath: /app/data
+        # 可选公告（推荐目录挂载；不要挂载单文件到 NFS hostPath）：
+        # - name: announcement
+        #   mountPath: /app/announcement
+        #   readOnly: true
         - name: skopeo-auth
           mountPath: /etc/skopeo
           readOnly: true
@@ -167,11 +180,24 @@ spec:
           timeoutSeconds: 5
           failureThreshold: 3
       volumes:
+      - name: db
+        hostPath:
+          # 关键：SQLite 数据库与 -wal/-shm 必须在节点本地盘。
+          # 不要把此路径改成 NFS/CephFS/SMB 挂载点；按实际节点路径修改。
+          path: /mnt/local/mirrorx-db
+          type: DirectoryOrCreate
       - name: data
         hostPath:
-          # Customize this path for your environment
+          # 大文件/离线镜像包存储；可以是共享存储，但数据库不能放这里。
           path: /mnt/data/mirrorx
           type: DirectoryOrCreate
+      # 可选公告（推荐 ConfigMap 以目录挂载，更新由 kubelet 原子替换符号链接）：
+      # - name: announcement
+      #   configMap:
+      #     name: mirrorx-announcement
+      #     items:
+      #     - key: announcement.md
+      #       path: announcement.md
       - name: skopeo-auth
         secret:
           secretName: mirrorx-auth

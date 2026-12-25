@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.pagination import PaginationQuery
 from app.features.models import service as svc
 from app.features.models.discovery import DiscoveryError
 from app.features.models.schemas import ModelBindRequest, ModelDownloadRequest, ModelVerifyRequest
@@ -22,6 +23,7 @@ def _raise_model_error(exc: svc.ModelError) -> None:
 
 @router.get("")
 def list_models(
+    pagination: PaginationQuery,
     q: str = Query("", max_length=100),
     kind: str = Query("", max_length=32),
     family: str = Query("", max_length=100),
@@ -29,8 +31,6 @@ def list_models(
     status: str = Query("", max_length=32),
     sort: str = Query("modified", max_length=20),
     order: str = Query("desc", max_length=8),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(24, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
     return svc.list_models(
@@ -42,8 +42,9 @@ def list_models(
         status=status,
         sort=sort,
         order=order,
-        page=page,
-        page_size=page_size,
+        page=pagination.page,
+        page_size=pagination.page_size,
+        offset=pagination.offset,
     )
 
 

@@ -292,10 +292,26 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
     let active = true;
     setRegistryLoading(true);
     setRegistryError('');
-    apiClient.listRegistryImages(registry, search)
-      .then((data) => { if (active) setRegistryImages(data.items); })
-      .catch((error) => { if (active) setRegistryError(messageOf(error, '加载 Registry 镜像失败。')); })
-      .finally(() => { if (active) setRegistryLoading(false); });
+    (async () => {
+      try {
+        const pageSize = 1000;
+        const collected: RegistryImage[] = [];
+        let page = 1;
+        let pages = 1;
+        do {
+          const data = await apiClient.listRegistryImages(registry, search, page, pageSize);
+          collected.push(...data.items);
+          pages = data.pages ?? Math.max(1, Math.ceil((data.total || collected.length) / pageSize));
+          if (!data.items.length) break;
+          page += 1;
+        } while (page <= pages && page <= 100);
+        if (active) setRegistryImages(collected);
+      } catch (error) {
+        if (active) setRegistryError(messageOf(error, '加载 Registry 镜像失败。'));
+      } finally {
+        if (active) setRegistryLoading(false);
+      }
+    })();
     return () => { active = false; };
   }, [activeTab, registry, search, reloadTick]);
 
@@ -328,6 +344,9 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       }
       if ((result.excluded_repositories ?? 0) > 0) {
         notice += ` 已隐藏 ${result.excluded_repositories} 个缓存仓库。`;
+      }
+      if ((result.tag_skipped_repositories ?? 0) > 0) {
+        notice += ` 标签抓取覆盖 ${result.tag_scanned_repositories ?? 0} 个仓库，另有 ${result.tag_skipped_repositories} 个仓库因上限未读取（REGISTRY_CATALOG_MAX_TAG_REPOSITORIES）。`;
       }
       setRegistryNotice(notice);
       if (result.errors.length) toast.error(`刷新失败：${result.errors[0].error}`);

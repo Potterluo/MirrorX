@@ -101,6 +101,48 @@ async def _watch_event_loop(interval: float = 1.0, lag_threshold: float = 2.0) -
 
 # ── Lifespan ──────────────────────────────────────────────────
 
+def backfill_failed_task_results(db) -> int:
+    """Populate ``result_json`` for historical failed/cancelled tasks.
+
+    Older versions only wrote the error to the last execution log. Backfill
+    once from that log so GET /api/tasks/{id} exposes the failure reason for
+    existing tasks too; newly executed failures are persisted directly.
+    """
+    from app.models import SyncLog, SyncTask
+
+    candidates = (
+        db.query(SyncTask)
+        .filter(
+            SyncTask.last_status.in_(("failed", "cancelled")),
+            SyncTask.result_json.is_(None),
+        )
+        .all()
+    )
+    if not candidates:
+        return 0
+    task_ids = [task.id for task in candidates]
+    errors: dict[int, str] = {}
+    logs = (
+        db.query(SyncLog)
+        .filter(
+            SyncLog.task_id.in_(task_ids),
+            SyncLog.status.in_(("failed", "cancelled")),
+        )
+        .order_by(SyncLog.id.desc())
+        .all()
+    )
+    for log in logs:
+        errors.setdefault(log.task_id, (log.error or "").strip())
+    for task in candidates:
+        payload: dict = {"success": False, "error": errors.get(task.id) or "任务执行失败"}
+        if task.last_status == "cancelled":
+            payload["cancelled"] = True
+        task.result_json = json.dumps(payload, ensure_ascii=False)
+    db.commit()
+    logger.info("Backfilled failure result for %d historical tasks", len(candidates))
+    return len(candidates)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup: initialize database, clean stale runs, start scheduler. Shutdown: stop gracefully."""
@@ -118,6 +160,10 @@ async def lifespan(app: FastAPI):
         for task in stale_tasks:
             task.last_status = "failed"
             task.phase = "failed"
+            task.result_json = json.dumps(
+                {"success": False, "error": "任务因服务重启中断，请重新执行"},
+                ensure_ascii=False,
+            )
             logger.info("Marked stale task %d as failed", task.id)
         db.commit()
 
@@ -130,6 +176,8 @@ async def lifespan(app: FastAPI):
             log.finished_at = datetime.now(timezone.utc)
             logger.info("Marked stale log %d (task %d) as failed", log.id, log.task_id)
         db.commit()
+
+        backfill_failed_task_results(db)
 
         # Re-queue any tasks with last_status='queued' from previous session
         queued_tasks = db.query(SyncTask).filter(SyncTask.last_status == "queued").all()
@@ -314,15 +362,29 @@ async def generic_exception_handler(request: Request, exc: Exception):
     from sqlalchemy.exc import OperationalError
 
     if isinstance(exc, OperationalError):
+        from app.database import db_runs_on_network_filesystem
+
+        lower = str(exc).lower()
+        io_error = any(
+            marker in lower
+            for marker in ("disk i/o error", "disk i/o", "unable to open database", "readonly database")
+        )
+        network_fs = db_runs_on_network_filesystem()
         message = "数据库暂时无法访问或正忙，请稍后重试。"
-        if "locked" in str(exc).lower():
+        if network_fs or io_error:
+            message = (
+                "数据库磁盘访问失败（disk I/O error）：SQLite WAL 不能可靠运行在 NFS/CephFS/SMB 等共享存储上。"
+                "请把 DB_PATH 所在目录（sync.db、-wal、-shm）迁移到节点本地盘或 Docker 原生卷，"
+                "共享存储只用于 IMAGE_STORE_PATH / 模型文件；迁移后重试。"
+            )
+        elif "locked" in lower:
             message = "数据库正忙，请稍后重试。"
         return JSONResponse(
             status_code=503,
             content={
                 "error": {
                     "code": "DATABASE_UNAVAILABLE",
-                    "message": f"{message}如持续出现，请检查 DB_PATH 所在存储卷、磁盘空间或迁移到 Docker 原生卷。",
+                    "message": message if (network_fs or io_error) else f"{message}如持续出现，请检查 DB_PATH 所在存储卷、磁盘空间或迁移到 Docker 原生卷。",
                 },
                 "request_id": request_id,
             },

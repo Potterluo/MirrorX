@@ -559,6 +559,9 @@ export interface RegistryImageListResponse {
   items: RegistryImage[];
   total: number;
   registry: string;
+  page?: number;
+  page_size?: number;
+  pages?: number;
 }
 
 export interface AnnouncementResponse {

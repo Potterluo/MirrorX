@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     MODEL_ROOT: str = ""
     MODEL_HF_ENDPOINT: str = ""
     MODEL_HF_FALLBACK_ENDPOINTS: str = ""
+    # huggingface_hub 1.x defaults to Xet storage, which many HF mirrors do not
+    # support. Keep Xet disabled by default; set false only for upstreams that
+    # explicitly support Xet.
+    MODEL_HF_DISABLE_XET: bool = True
     MODEL_MODELSCOPE_ENDPOINT: str = ""
     MODEL_DISCOVERY_CACHE_TTL: int = 300
     MODEL_DISCOVERY_TIMEOUT: int = 8
@@ -148,10 +152,11 @@ class Settings(BaseSettings):
     # this many tags stored per repository.
     REGISTRY_CATALOG_MAX_REPOSITORIES: int = 500
     REGISTRY_CATALOG_MAX_TAGS: int = 2000
-    # Tags are fetched sequentially during one refresh; cap the number of
-    # repositories per registry so a huge catalog cannot stall the HTTP request
-    # or hammer the registry with hundreds of tags/list calls.
-    REGISTRY_CATALOG_MAX_TAG_REPOSITORIES: int = 30
+    # Optional safety cap for repositories whose tags are fetched during one
+    # refresh. 0 (default) = no extra cap beyond REGISTRY_CATALOG_MAX_REPOSITORIES;
+    # discover_registry sorts repositories deterministically and refresh reports
+    # tag_scanned_repositories / tag_skipped_repositories if a positive cap truncates.
+    REGISTRY_CATALOG_MAX_TAG_REPOSITORIES: int = 0
     # Repository-name globs hidden from catalog browsing (comma/whitespace
     # separated; * and ? supported, * may cross /; case-insensitive). The
     # default mirrors Argus's Harbor default: hide buildkit/build-cache

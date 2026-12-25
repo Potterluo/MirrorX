@@ -367,6 +367,8 @@ class CatalogDiscovery:
     base_url: str = ""
     scheme: str = ""
     excluded_repositories: int = 0
+    tag_scanned_repositories: int = 0
+    tag_skipped_repositories: int = 0
     # Optional per-tag metadata captured from Harbor artifacts (digest, size,
     # platforms). Registry v2 tags/list has no such metadata.
     tag_details: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
@@ -750,13 +752,46 @@ async def _harbor_list(
     return _json_list(response, what)
 
 
+def _select_tag_repositories(
+    registry: str, repositories: list[str]
+) -> tuple[list[str], list[str], int]:
+    """Return ordered repositories, tag-scanned repositories and skipped count.
+
+    ``REGISTRY_CATALOG_MAX_TAG_REPOSITORIES <= 0`` means no extra cap beyond
+    ``REGISTRY_CATALOG_MAX_REPOSITORIES``. A positive value is an explicit
+    safety cap; sorting makes truncation deterministic and skipped repositories
+    are reported in the refresh response.
+    """
+    ordered = list(dict.fromkeys(repositories))
+    raw = getattr(settings, "REGISTRY_CATALOG_MAX_TAG_REPOSITORIES", 0)
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        limit = 0
+    if limit <= 0:
+        return ordered, ordered, 0
+    ordered = sorted(ordered)
+    selected = ordered[: max(1, limit)]
+    skipped = len(ordered) - len(selected)
+    if skipped > 0:
+        logger.warning(
+            "Registry %s tag scan truncated: scanned %d/%d repositories, skipped %d "
+            "(REGISTRY_CATALOG_MAX_TAG_REPOSITORIES=%s; set 0 for no extra cap)",
+            registry,
+            len(selected),
+            len(ordered),
+            skipped,
+            raw,
+        )
+    return ordered, selected, skipped
+
+
 async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscovery) -> CatalogDiscovery:
     """Enumerate Harbor projects -> repositories -> artifact tags (bounded)."""
     result.base_url = client.base_url
     result.scheme = client.scheme
     max_repositories = max(1, int(client.max_repositories))
     max_tags = max(1, int(client.max_tags))
-    max_tag_repositories = max(1, int(settings.REGISTRY_CATALOG_MAX_TAG_REPOSITORIES))
     page_size = max(1, min(100, max_repositories))
 
     project_names: list[str] = []
@@ -840,9 +875,12 @@ async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscove
                 break
             page += 1
 
+    repositories, tag_repositories, tag_skipped = _select_tag_repositories(client.registry, repositories)
     result.repositories = list(repositories)
+    result.tag_scanned_repositories = len(tag_repositories)
+    result.tag_skipped_repositories = tag_skipped
     artifact_page_size = max(1, min(100, max_tags))
-    for full in repositories[:max_tag_repositories]:
+    for full in tag_repositories:
         if "/" not in full:
             continue
         project, repo_name = full.split("/", 1)
@@ -958,12 +996,13 @@ async def discover_registry(
                 result.excluded_repositories += 1
             else:
                 kept_repositories.append(repository)
-        repositories = kept_repositories
+        repositories, tag_repositories, tag_skipped = _select_tag_repositories(client.registry, kept_repositories)
         result.repositories = list(repositories)
+        result.tag_scanned_repositories = len(tag_repositories)
+        result.tag_skipped_repositories = tag_skipped
         result.base_url = client.base_url
         result.scheme = client.scheme
-        max_tag_repositories = max(1, int(settings.REGISTRY_CATALOG_MAX_TAG_REPOSITORIES))
-        for repository in repositories[:max_tag_repositories]:
+        for repository in tag_repositories:
             try:
                 tags = await client.list_tags(repository)
             except RegistryCatalogError as exc:

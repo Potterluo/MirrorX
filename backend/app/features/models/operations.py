@@ -161,6 +161,7 @@ async def run_model_pull(task, ctx) -> dict:
         "token": token,
         "progress_interval": 0.6,
         "max_workers": 4,
+        "disable_xet": bool(settings.MODEL_HF_DISABLE_XET),
     }
     log_path = Path(settings.DB_PATH).resolve().parent / "logs" / f"model-{task.id}.log"
     try:
@@ -177,6 +178,7 @@ async def run_model_pull(task, ctx) -> dict:
         "PYTHONIOENCODING": "utf-8",
         "HF_HUB_DISABLE_TELEMETRY": "1",
         "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "HF_HUB_DISABLE_XET": "1" if settings.MODEL_HF_DISABLE_XET else "0",
         "TQDM_DISABLE": "1",
     })
     cmd = [sys.executable, "-m", "app.features.models.worker", "--config", str(config_path)]

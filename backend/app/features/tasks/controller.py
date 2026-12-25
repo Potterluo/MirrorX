@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.pagination import PaginationQuery
 from app.database import get_db
 from app.features.tasks.service import TaskService
 from app.features.tasks.schemas import (
@@ -124,8 +125,7 @@ def batch_create_tasks(
 
 @router.get("", response_model=PaginatedTasks)
 def list_tasks(
-    skip: int = Query(0, ge=0, description="Number of records to skip"),
-    limit: int = Query(50, ge=1, le=1000, description="Max records to return"),
+    pagination: PaginationQuery,
     status: str = Query(None, description="Filter by task status (active/paused/completed)"),
     last_status: str = Query(None, description="Filter by execution result (queued/running/success/failed)"),
     task_type: str = Query(None, description="Filter by task type"),
@@ -135,7 +135,9 @@ def list_tasks(
     service: TaskService = Depends(get_task_service),
 ):
     """List sync tasks with pagination and optional filtering."""
-    items, total = service.list_tasks(skip, limit, status, last_status, task_type, search, parent_id, kind)
+    items, total = service.list_tasks(
+        pagination.offset, pagination.page_size, status, last_status, task_type, search, parent_id, kind
+    )
     # Aggregate children progress for repo parent rows (single grouped query)
     repo_parent_ids = [t.id for t in items if t.task_type == "repo" and t.parent_id is None]
     children_map = service.repo.get_children_counts(repo_parent_ids) if repo_parent_ids else {}
@@ -145,7 +147,14 @@ def list_tasks(
         if t.id in children_map:
             resp.children_stats = ChildrenStats(**children_map[t.id])
         responses.append(_attach_sync_progress(resp))
-    return PaginatedTasks(items=responses, total=total, skip=skip, limit=limit)
+    return PaginatedTasks(
+        items=responses,
+        total=total,
+        skip=pagination.offset,
+        limit=pagination.page_size,
+        page=pagination.page,
+        page_size=pagination.page_size,
+    )
 
 
 @router.get("/{task_id}", response_model=TaskResponse)

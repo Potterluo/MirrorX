@@ -8,6 +8,7 @@ from app.database import get_db
 from app.features.images import bundle_operations as bundle_ops
 from app.features.images import bundle_service as svc
 from app.features.images.bundle_schemas import ImageExportRequest
+from app.pagination import PaginationQuery
 
 router = APIRouter(tags=["image-bundles"])
 
@@ -69,8 +70,20 @@ def list_registries(db: Session = Depends(get_db)):
 
 
 @router.get("/registries/{registry:path}/images")
-def list_registry_images(registry: str, q: str = Query("", max_length=100), db: Session = Depends(get_db)):
-    return svc.list_registry_images(db, registry=registry, q=q)
+def list_registry_images(
+    registry: str,
+    pagination: PaginationQuery,
+    q: str = Query("", max_length=100),
+    db: Session = Depends(get_db),
+):
+    return svc.list_registry_images(
+        db,
+        registry=registry,
+        q=q,
+        page=pagination.page,
+        page_size=pagination.page_size,
+        offset=pagination.offset,
+    )
 
 
 @router.post("/registries/refresh")

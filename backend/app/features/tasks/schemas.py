@@ -272,6 +272,8 @@ class PaginatedTasks(BaseModel):
     total: int
     skip: int
     limit: int
+    page: int
+    page_size: int
 class ConcurrencyStats(BaseModel):
     max_concurrent: int
     currently_running: int

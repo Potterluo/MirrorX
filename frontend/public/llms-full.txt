@@ -11,7 +11,7 @@ MirrorX manages real outbound image copies. Before making changes:
 - A successful create, run, or import response means that a database task was created or accepted into a queue. It does **not** mean that an image copy completed.
 - The default Agent target comes from the `DEFAULT_TARGET_REGISTRY` env var (default placeholder `registry.example.com/your-project`, not a usable production registry). Always pass an explicit `target_registry`.
 - Agent imports skip source and destination TLS verification by default. Prefer the regular task API with TLS verification enabled whenever the registries have valid certificates.
-- Run exactly one MirrorX replica. SQLite, the in-process queue, cancellation registry, SSE buffers, and rate-limit state are not designed for horizontal scale-out. The supplied Kubernetes deployment uses `replicas: 1` and `Recreate`.
+- Run exactly one MirrorX replica. SQLite, the in-process queue, cancellation registry, SSE buffers, and rate-limit state are not designed for horizontal scale-out. The supplied Kubernetes deployment uses `replicas: 1` and `Recreate`. Keep `DB_PATH` on a node-local disk or Docker named volume, never on NFS/CephFS/SMB; shared storage may hold `IMAGE_STORE_PATH` and model files.
 
 ## 2. Base URL, discovery, and API references
 
@@ -163,6 +163,7 @@ Poll at a moderate interval, such as every 5 to 10 seconds, with an automation-s
 - `last_status="queued"`: accepted but not yet executing.
 - `last_status="running"`: dispatched or executing; `is_running` is true.
 - Terminal values are `success`, `failed`, `cancelled`, and `completed`. Stop waiting for that run and inspect logs when the result is not `success`.
+- When a task fails or is cancelled, `result` is a JSON object containing at least `{"success": false, "error": "<reason>"}` (cancelled runs also include `"cancelled": true`); callers no longer need to fetch logs only to discover the failure reason.
 - Null or empty `last_status` means no execution has been queued/recorded yet, as with `execute=false`.
 - `status` (`active`, `paused`, or `completed`) is the task lifecycle/configuration state, not the result of the latest copy. Do not use it as a substitute for `last_status`.
 - Scheduled tasks can run again after a terminal result. Use `last_run_time` and the persisted log timestamps to associate observations with a particular run.
@@ -280,7 +281,7 @@ The default task list hides children and returns only top-level tasks. Parent ta
 | Method and path | Behavior |
 |---|---|
 | `POST /api/tasks` | Create a task; active once tasks and cron-less active repo tasks queue at creation |
-| `GET /api/tasks` | Paginated top-level task list; default `skip=0`, `limit=50`, maximum `limit=1000` |
+| `GET /api/tasks` | Paginated top-level task list; canonical `page`/`page_size` and legacy `skip`/`limit` aliases are both accepted; default 50 items, maximum 1000 |
 | `GET /api/tasks/{id}` | Task details, including repo `children_stats` where applicable |
 | `PUT /api/tasks/{id}` | Partial update; schedule/status changes update scheduler registration |
 | `DELETE /api/tasks/{id}` | Delete task and logs; queued/running work is cancelled first; repo deletion cascades to children |
@@ -299,7 +300,9 @@ The default task list hides children and returns only top-level tasks. Parent ta
 | `GET /api/tasks/{id}/logs/stream` | Live `text/event-stream` output |
 | `GET /api/tasks/cron/describe?expr=...` | Backend-generated human-readable cron description |
 
-List filters are `status`, `last_status`, `task_type`, `search`, and `parent_id`, plus `skip` and `limit`. `task_type` accepts comma-separated values such as `scheduled,repo`. `search` matches source/target image or repository fields. Action responses usually contain `message`, `task_id`, and optionally `log_id`; their HTTP success is not a copy result.
+List filters are `status`, `last_status`, `task_type`, `search`, and `parent_id`, plus pagination parameters. `task_type` accepts comma-separated values such as `scheduled,repo`. `search` matches source/target image or repository fields. Action responses usually contain `message`, `task_id`, and optionally `log_id`; their HTTP success is not a copy result.
+
+Pagination convention: `page` (1-based) and `page_size` are canonical for `/api/tasks`, `/api/models`, and `/api/registries/{registry}/images`; `skip`/`limit` remain accepted aliases. Mixing the two styles is allowed only when consistent (`skip == (page - 1) * page_size`, `limit == page_size`); conflicting values or out-of-range sizes return HTTP 422. `total` is always the filtered total. Task responses include `skip`/`limit` plus `page`/`page_size`; model and registry-image responses include `page`/`page_size`/`pages`. The registry-image `q` filter is applied in SQL; the Web UI fetches pages of 1000 to preserve the full repository table.
 
 ## 6.1 Image search and mirror probing
 

@@ -334,12 +334,14 @@ export const apiClient = {
     return request(`/images/bundle-platforms?${params.toString()}`);
   },
   listRegistries: (): Promise<{ items: RegistryInfo[]; total: number }> => request('/registries'),
-  listRegistryImages: (registry: string, q = ''): Promise<RegistryImageListResponse> => {
+  listRegistryImages: (registry: string, q = '', page = 1, pageSize = 1000): Promise<RegistryImageListResponse> => {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
+    params.set('page', String(page));
+    params.set('page_size', String(pageSize));
     const qs = params.toString();
     return request(`/registries/${encodeURIComponent(registry)}/images${qs ? `?${qs}` : ''}`);
   },
-  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { registry?: string; repository?: string; error: string }[]; repositories: number; registries_checked?: number; discovered_repositories?: number; skipped_known_repositories?: number; excluded_repositories?: number }> =>
+  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { registry?: string; repository?: string; error: string }[]; repositories: number; registries_checked?: number; discovered_repositories?: number; skipped_known_repositories?: number; excluded_repositories?: number; tag_scanned_repositories?: number; tag_skipped_repositories?: number; tag_truncated?: boolean }> =>
     request(`/registries/refresh${registry ? `?registry=${encodeURIComponent(registry)}` : ''}`, { method: 'POST' }),
 };

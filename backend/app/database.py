@@ -16,6 +16,84 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+_NETWORK_FILESYSTEMS = {
+    "nfs",
+    "nfs4",
+    "cifs",
+    "smb3",
+    "smbfs",
+    "ceph",
+    "cephfs",
+    "fuse.ceph",
+    "glusterfs",
+    "9p",
+    "afp",
+}
+
+
+def _unescape_mount_field(value: str) -> str:
+    return (
+        value.replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
+    )
+
+
+def filesystem_for_path(path: str, mounts_text: str | None = None) -> str:
+    """Return the mounted filesystem type for *path* (best effort).
+
+    Reads ``/proc/mounts`` on Linux and picks the longest matching mount point.
+    Returns an empty string on platforms without procfs or when the path is not
+    covered by a mount table.
+    """
+    if mounts_text is None:
+        try:
+            with open("/proc/mounts", encoding="utf-8", errors="replace") as handle:
+                mounts_text = handle.read()
+        except OSError:
+            return ""
+    if os.name == "nt" and mounts_text is not None:
+        # Allow deterministic procfs parsing unit tests on Windows using POSIX paths.
+        absolute = os.path.normpath(path).replace("\\", "/")
+    else:
+        absolute = os.path.abspath(path)
+    best_mount = ""
+    best_type = ""
+    for line in mounts_text.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mount = _unescape_mount_field(parts[1])
+        if not mount:
+            continue
+        prefix = mount.rstrip("/")
+        if absolute == mount or absolute == prefix or absolute.startswith(prefix + "/"):
+            if len(mount) > len(best_mount):
+                best_mount = mount
+                best_type = parts[2].lower()
+    return best_type
+
+
+def db_runs_on_network_filesystem(db_path: str | None = None) -> bool:
+    return filesystem_for_path(db_path or settings.DB_PATH) in _NETWORK_FILESYSTEMS
+
+
+def warn_if_network_database(db_path: str | None = None) -> None:
+    """Emit a prominent warning when SQLite WAL is placed on network storage."""
+    path = db_path or settings.DB_PATH
+    fs_type = filesystem_for_path(path)
+    if fs_type in _NETWORK_FILESYSTEMS:
+        logger.warning(
+            "SQLITE NETWORK STORAGE WARNING: DB_PATH=%s is on %s. SQLite WAL needs "
+            "reliable shared-memory/locking and may fail with 'disk I/O error' under "
+            "concurrent writes and reads. Move DB_PATH to a node-local disk or a "
+            "Docker named volume; keep IMAGE_STORE_PATH/model files on shared storage.",
+            path,
+            fs_type,
+        )
+
+
 # Ensure data directory exists
 os.makedirs(os.path.dirname(os.path.abspath(settings.DB_PATH)), exist_ok=True)
 
@@ -81,6 +159,7 @@ def init_db() -> None:
       1. cd backend && alembic revision --autogenerate -m "add new columns"
       2. Restart the server — init_db() applies the migration automatically.
     """
+    warn_if_network_database()
     try:
         from alembic.config import Config
         from alembic import command

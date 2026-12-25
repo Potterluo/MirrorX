@@ -50,9 +50,11 @@ docker run -d --name mirrorx -p 8080:80 \
 **Docker Compose**：`docker compose up -d`（见 [`docker-compose.yml`](docker-compose.yml)）
 
 **Kubernetes**：`kubectl apply -f k8s/allinone-deployment.yaml`（单副本 + `Recreate`，
-SQLite 单写者约束，hostPath 数据持久化；不要水平扩容）
+SQLite 单写者约束，hostPath 数据持久化；不要水平扩容）。manifest 把数据库单独挂载到
+`/app/db`（`DB_PATH=/app/db/sync.db`，应使用节点本地盘），大文件与离线镜像包挂载到
+`/app/data`（可以是 NFS/CephFS 等共享存储）。
 
-> **SQLite 存储卷注意**：SQLite WAL 数据库必须放在容器可写的 Linux 文件系统 / Docker 命名卷上，不要放在 Windows 或 macOS 的宿主机 bind mount 上（WAL 的 `-shm` 文件/字节锁在共享文件系统上可能间歇性报 `unable to open database file`，表现为任务列表、Registry、模型库随机 500）。本机部署使用 `-v mirrorx-db:/app/db -e DB_PATH=/app/db/sync.db`；`backend/data` 的宿主机 bind mount 只放镜像包文件、模型文件和备份。迁移/备份时先停容器再复制 `/app/db/sync.db`（可用 `docker cp mirrorx:/app/db/sync.db ...`），或使用 `sqlite3 .backup`。
+> **SQLite 存储卷注意**：SQLite WAL 数据库必须放在容器可写的**节点本地盘 / Docker 命名卷**上，不要放在 NFS/NFSv4、CephFS、SMB/CIFS（也包括 Linux 上的共享存储挂载、Windows/macOS 的宿主机 bind mount）。WAL 的 `-shm` 文件/字节锁在共享文件系统上不可靠，高并发读写时可能间歇性报 `disk I/O error` 或 `unable to open database file`，表现为任务列表、Registry、模型库随机 500。本机部署使用 `-v mirrorx-db:/app/db -e DB_PATH=/app/db/sync.db`；`backend/data` 的宿主机 bind mount 只放镜像包文件、模型文件和备份。K8s 请把 `DB_PATH` 指向本地盘目录、把 `IMAGE_STORE_PATH` 放在共享存储，并把旧的 `sync.db`（含 `-wal`/`-shm`，建议先停 Pod 或使用 `sqlite3 .backup`）迁到本地盘；服务启动时如检测到数据库位于网络文件系统会打印 `SQLITE NETWORK STORAGE WARNING` 警告。迁移/备份时先停容器再复制 `/app/db/sync.db`（可用 `docker cp mirrorx:/app/db/sync.db ...`），或使用 `sqlite3 .backup`。
 
 ## API 与 Agent 快速开始
 
@@ -98,6 +100,13 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 > **安全边界**：管理 API（含 Agent API）当前没有用户认证。请通过可信网关、Ingress 和网络策略限制访问。
 > `auth.json` 仅用于出站 Registry 鉴权，不会保护管理 API。默认管理接口限流为每客户端 IP 600 请求/分钟。
 
+### 列表分页约定
+
+- 所有列表接口使用规范参数 `page`（从 1 开始）与 `page_size`；旧参数 `skip` / `limit` 仍作为别名接受。
+  `models`、`tasks`、`registry images` 都支持两种写法；同时传入且互相冲突，或越界（每页 1–1000）返回 `422`，不再静默忽略。
+- 默认每页 50 条，最大 1000 条；`total` 始终是过滤后的总数。任务响应同时保留 `skip`/`limit` 并新增 `page`/`page_size`；模型与 Registry 图片响应包含 `page`/`page_size`/`pages`。
+- Registry 图片接口的 `q` 已下推到 SQL 过滤，`GET /api/registries/{registry}/images?page=1&page_size=50&q=vllm` 返回分页结果和过滤后总数。
+
 ## 配置（环境变量）
 
 | 变量 | 默认 | 说明 |
@@ -118,14 +127,15 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
 | `MANAGED_REGISTRIES` | 空 | 「镜像 → Registry 浏览」的受管 Registry 列表：逗号分隔主机名（如 `docker.io,quay.io,harbor.example.com`）或 JSON 数组；Registry 浏览只显示这些受管 Registry，不再合并任务/离线包引用。刷新时从受管 Registry 发现镜像：支持 Registry v2 `_catalog`，不支持时自动探测 Harbor API v2.0（projects → repositories → artifacts）；`auth.json` 只提供凭据（Harbor 私有项目需配置用户名密码），不用于发现 Registry |
 | `REGISTRY_CATALOG_TLS_VERIFY` / `REGISTRY_CATALOG_INSECURE` | `true` / `false` | Registry 目录发现 HTTP 客户端 TLS 校验 / 是否允许对非本地主机使用明文 HTTP 并发送凭据（本地/私网默认自动回退 HTTP；公网仍建议 HTTPS） |
-| `REGISTRY_CATALOG_MAX_REPOSITORIES` / `REGISTRY_CATALOG_MAX_TAGS` / `REGISTRY_CATALOG_MAX_TAG_REPOSITORIES` | `500` / `2000` / `30` | 单个受管 Registry 每次目录发现的最大仓库数 / 每仓库最大 tag 数 / 单次刷新最多拉取 tags 的仓库数；目录发现只对 `MANAGED_REGISTRIES` 执行，不再爬取或合并任务/离线包的已知引用；Harbor 的 tags 通过 artifacts?with_tag=true 获取，并同样受每仓库 tags 与单次刷新仓库数上限约束 |
+| `REGISTRY_CATALOG_MAX_REPOSITORIES` / `REGISTRY_CATALOG_MAX_TAGS` / `REGISTRY_CATALOG_MAX_TAG_REPOSITORIES` | `500` / `2000` / `0` | 单个受管 Registry 每次目录发现的最大仓库数 / 每仓库最大 tag 数 / **额外**限制单次刷新最多给多少个仓库拉取 tags；`0`（默认）= 不额外限制（仍受最大仓库数约束）。设置为正数时仓库按名称排序后截断，刷新响应返回 `tag_scanned_repositories`、`tag_skipped_repositories`、`tag_truncated` 并打印 warning；被截断 tag 的仓库不会出现在 Registry 浏览页。目录发现只对 `MANAGED_REGISTRIES` 执行，不再爬取或合并任务/离线包的已知引用；Harbor 的 tags 通过 artifacts?with_tag=true 获取，并同样受每仓库 tags 与单次刷新仓库数上限约束 |
 | `REGISTRY_CATALOG_EXCLUDE_REPOSITORIES` | `*/cache` | 目录浏览中要隐藏的仓库名 glob（逗号/空白分隔，`*` 可跨 `/`，`?` 匹配单字符，大小写不敏感；设为空串关闭）。参考 Argus：默认隐藏 Harbor/buildkit 构建缓存仓库 `.../cache`，其 64 位 sha256 标签不是可拉取版本；被过滤仓库不占仓库/标签上限，也不出现在刷新与浏览结果中 |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
 | `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
-| `ANNOUNCEMENT_PATH` | 空 | 可选 Markdown 公告/教程文件路径（容器内路径；可把宿主机文件挂载到容器后指向它）。配置且文件可读时，顶栏显示「公告」按钮，弹窗用 Markdown 渲染（支持 GFM 表格/任务列表/代码块，原始 HTML 不执行）；为空、缺失或超过 2MB 时不显示 |
+| `ANNOUNCEMENT_PATH` | 空 | 可选 Markdown 公告/教程文件路径（容器内路径；推荐挂载目录，见下方「公告文件挂载」）。每次请求直接读取容器内文件，不做进程内缓存；配置且文件可读时，顶栏显示「公告」按钮，弹窗用 Markdown 渲染（支持 GFM 表格/任务列表/代码块，原始 HTML 不执行）；为空、缺失或超过 2MB 时不显示 |
 | `MODEL_ROOT` | 空（禁用） | 本地模型库根目录；需可读，下载任务还需可写。生产建议挂载到 `/mnt/model` |
 | `MODEL_HF_ENDPOINT` / `MODEL_HF_FALLBACK_ENDPOINTS` / `MODEL_MODELSCOPE_ENDPOINT` | 空（官方端点） | 模型下载与在线发现的上游端点 / 镜像回退端点；`MODEL_HF_FALLBACK_ENDPOINTS=none` 可显式关闭回退 |
+| `MODEL_HF_DISABLE_XET` | `true` | 默认禁用 `huggingface_hub` 1.x 的 Xet 下载协议（下游进程设置 `HF_HUB_DISABLE_XET=1`），适配不支持 Xet 的 HF 镜像（如 hf-mirror.com）；仅当上游明确支持 Xet 时才设为 `false`。下载错误若检测到 Xet 会给出对应提示 |
 | `MODEL_DOWNLOAD_CONCURRENCY` / `MODEL_VERIFY_CONCURRENCY` | `2` / `1` | 模型下载、完整性校验各自独立并发槽位 |
 | `MODEL_DISCOVERY_CACHE_TTL` / `MODEL_DISCOVERY_TIMEOUT` / `MODEL_INTEGRITY_TIMEOUT` | `300` / `8` / `20` | 发现缓存 TTL（秒）、发现与校验的上游超时（秒） |
 | `IMAGE_STORE_PATH` | `data/image-store` | 离线镜像包导出存储目录（OCI layout / exports / sidecar）；留空则禁用导出 |
@@ -133,6 +143,35 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 
 完整列表见 [`backend/app/config.py`](backend/app/config.py)；网络路径调优
 （hostAliases、出口代理）见 [`docs/RELIABILITY.md`](docs/RELIABILITY.md)。
+
+### 公告文件挂载（Kubernetes）
+
+公告接口每次请求都会重新读取 `ANNOUNCEMENT_PATH`，但 **`hostPath: type: File` 单文件 bind mount + NFS 时，宿主机侧更新文件后容器内可能因 NFS 属性缓存仍看到旧内容**（这是挂载层行为，不是接口缓存）。这种挂载方式下更新公告后需要 `kubectl rollout restart deployment/mirrorx -n mirrorx`。
+
+推荐把公告文件放进 ConfigMap 并**挂载目录**（kubelet 会以原子符号链接更新，仍可能有分钟级延迟）：
+
+```bash
+kubectl create configmap mirrorx-announcement -n mirrorx \
+  --from-file=announcement.md=docs/ANNOUNCEMENT.md
+```
+
+在 Deployment 的 `env` 中使用 `ANNOUNCEMENT_PATH=/app/announcement/announcement.md`，并添加目录挂载：
+
+```yaml
+volumeMounts:
+- name: announcement
+  mountPath: /app/announcement
+  readOnly: true
+volumes:
+- name: announcement
+  configMap:
+    name: mirrorx-announcement
+    items:
+    - key: announcement.md
+      path: announcement.md
+```
+
+`k8s/allinone-deployment.yaml` 中已预留对应的注释示例；不要用 `hostPath: type: File` 直接挂载 NFS 上的单个公告文件。
 
 镜像搜索来源包括：官方目录搜索（Docker Hub / Quay / GHCR）、**1ms 镜像搜索**、**轩辕镜像搜索**
 （两者的 Docker Search 兼容 `/v1/search` 接口）、**渡渡鸟同步站**（`docker.aityp.com` 公共缓存索引 API）

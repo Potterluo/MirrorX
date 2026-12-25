@@ -1112,7 +1112,18 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
     response = client.post("/api/registries/refresh")
     assert response.status_code == 200
     payload = response.json()
-    assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories", "skipped_known_repositories", "excluded_repositories"}
+    assert set(payload) == {
+        "refreshed",
+        "errors",
+        "repositories",
+        "registries_checked",
+        "discovered_repositories",
+        "skipped_known_repositories",
+        "excluded_repositories",
+        "tag_scanned_repositories",
+        "tag_skipped_repositories",
+        "tag_truncated",
+    }
     assert payload["skipped_known_repositories"] == 0
     assert payload["excluded_repositories"] == 0
     assert payload["refreshed"] == 2
@@ -1358,5 +1369,4 @@ def test_bundle_timestamps_from_hidden_index_are_normalized_to_utc(db_session, c
     detail = client.get(f"/api/images/bundles/{item['id']}").json()
     assert detail["created_at"] == "2026-01-02T01:05:00+00:00"
     assert detail["finished_at"] == "2026-01-02T01:06:30+00:00"
-
 

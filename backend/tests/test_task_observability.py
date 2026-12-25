@@ -352,6 +352,8 @@ async def test_bundle_export_failure_keeps_stage_progress_and_writes_failure_log
     assert final["log_status"] == "failed"
     assert "fake skopeo: retrying blob" in final["log_output"]
     assert "离线镜像包导出失败：registry unreachable" in final["log_output"]
+    assert final["result"]["success"] is False
+    assert "registry unreachable" in final["result"]["error"]
 
     assert all(item["bundle_name"] != created["bundle_name"] for item in image_service.list_bundles(db_session)["items"])
     assert not (Path(image_service.store_root()) / "images" / created["bundle_name"]).exists()
@@ -404,6 +406,8 @@ async def test_bundle_export_cancel_during_pull_cancels_copy_and_heartbeat(
 
     final = _snapshot(task_id)
     assert final["last_status"] == "cancelled" and final["phase"] == "cancelled"
+    assert final["result"]["success"] is False and final["result"]["cancelled"] is True
+    assert final["result"]["error"] == "Task cancelled by user"
     assert final["progress_current"] == 0
     assert final["progress_total"] == 4 and final["progress_unit"] == "stages"
     assert final["log_status"] == "cancelled"
@@ -445,5 +449,6 @@ async def test_operation_crash_marks_phase_failed_and_keeps_running_log(db_sessi
     assert final["last_status"] == "failed" and final["phase"] == "failed"
     assert final["log_status"] == "failed"
     assert "handler crashed" in final["log_error"]
+    assert final["result"] == {"success": False, "error": "handler crashed"}
     assert "开始任务" in final["log_output"]
     assert "before crash" in final["log_output"]

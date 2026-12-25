@@ -12,6 +12,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -246,6 +247,28 @@ def _ms_download(config: dict[str, Any]) -> str:
     )
 
 
+def _error_status_codes(exc: BaseException, raw: str) -> set[int]:
+    """Extract HTTP status codes from SDK exceptions and their cause chain."""
+    codes: set[int] = set()
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    for _ in range(6):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        for candidate in (getattr(current, "status_code", None), getattr(getattr(current, "response", None), "status_code", None)):
+            try:
+                code = int(candidate)
+            except (TypeError, ValueError):
+                continue
+            if 100 <= code <= 599:
+                codes.add(code)
+        current = current.__cause__ or current.__context__
+    for match in re.finditer(r"(?<![0-9A-Za-z])([45][0-9]{2})(?![0-9A-Za-z])", raw):
+        codes.add(int(match.group(1)))
+    return codes
+
+
 def _friendly_error(exc: BaseException, provider: str, token: str | None) -> str:
     label = "Hugging Face" if provider == "huggingface" else "ModelScope"
     # High-level SDK errors (for example Hugging Face's DryRunError) often hide
@@ -269,18 +292,47 @@ def _friendly_error(exc: BaseException, provider: str, token: str | None) -> str
     lower = raw.lower()
     name = type(exc).__name__
     detail = raw[:360] or name
-    not_found = any(part in lower for part in ("404", "not found", "does not exist", "not exist"))
-    if any(part in lower for part in ("gated", "access to model", "restricted", "awaiting a review")):
-        return f"该仓库为受限仓库，需要在提供商处申请访问权限，并在「高级设置」中填写有权限的 Token。"
-    if any(part in lower for part in ("429", "too many requests", "rate limit")):
-        return f"{label} 当前触发请求频率限制（429）。请稍后重试，或在部署环境中配置可用的镜像端点。"
+    codes = _error_status_codes(exc, raw)
+    xet = "xet" in lower or "hf_xet" in lower
+    not_found = 404 in codes or any(
+        part in lower
+        for part in ("404", "not found", "does not exist", "not exist", "repository not found")
+    )
+    rate_limited = 429 in codes or any(part in lower for part in ("too many requests", "rate limit"))
+    gated = any(
+        part in lower
+        for part in (
+            "gated repo",
+            "gated model",
+            "this repository is gated",
+            "awaiting a review",
+            "requires you to be authenticated",
+            "you must be authenticated",
+            "access to model is restricted",
+            "repository is restricted",
+        )
+    )
+    if xet:
+        return (
+            f"{label} 下载失败：当前下载路径启用了 Xet 存储，但镜像端点或运行环境不支持 Xet。"
+            "请设置 MODEL_HF_DISABLE_XET=true（默认已开启）并重启服务后重试。"
+        )
+    # 404/not-found is the most specific signal and must win over generic
+    # phrases such as "cannot be accessed" that may appear in the same message.
     if not_found:
-        if any(part in lower for part in ("401", "403", "unauthorized", "forbidden", "authentication")):
-            return "仓库或指定版本不存在，或当前 Token 无权访问该受限仓库。请核对仓库 ID 和版本号；受限仓库请提供有权限的 Token。"
+        explicit_auth = bool(codes & {401, 403}) or any(
+            part in lower for part in ("unauthorized", "forbidden", "authentication failed")
+        )
+        if explicit_auth:
+            return "仓库或指定版本不存在，或当前 Token 无权访问该仓库。请核对仓库 ID 和版本号；受限仓库请提供有权限的 Token。"
         return "仓库或指定版本不存在。请确认仓库 ID、版本号以及提供商是否正确。"
-    if any(part in lower for part in ("401", "unauthorized", "authentication failed", "authentication error", "invalid token", "bad credentials")):
+    if rate_limited:
+        return f"{label} 当前触发请求频率限制（429）。请稍后重试，或在部署环境中配置可用的镜像端点。"
+    if gated:
+        return "该仓库为受限仓库，需要在提供商处申请访问权限，并在「高级设置」中填写有权限的 Token。"
+    if 401 in codes or any(part in lower for part in ("401", "unauthorized", "authentication failed", "authentication error", "invalid token", "bad credentials")):
         return "身份验证失败（401）。请检查 Token 是否有效，并确认仓库 ID 是否正确；受限或需授权的仓库需要提供有权限的 Token。"
-    if any(part in lower for part in ("403", "forbidden")):
+    if 403 in codes or any(part in lower for part in ("403", "forbidden")):
         return "没有访问权限（403）。请确认当前 Token 拥有读取该仓库的权限。"
     if any(part in lower for part in ("no space left", "disk full", "enospc")):
         return "目标存储空间不足，下载已停止。清理空间后可点击重试继续。"
@@ -305,6 +357,10 @@ def run_worker(config: dict[str, Any], emit: Callable[[dict[str, Any]], None]) -
     if not local_dir or not os.path.isabs(local_dir):
         emit({"type": "error", "message": "目标目录无效。"})
         return 2
+    if provider == "huggingface":
+        # Must be set before huggingface_hub is imported: its constants module
+        # reads HF_HUB_DISABLE_XET at import time. Mirrors generally lack Xet.
+        os.environ["HF_HUB_DISABLE_XET"] = "0" if config.get("disable_xet") is False else "1"
 
     emit({"type": "stage", "stage": "metadata"})
     total_bytes = 0

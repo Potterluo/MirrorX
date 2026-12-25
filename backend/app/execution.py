@@ -453,6 +453,13 @@ async def _execute_locked(task_id: int, on_output=None, force: bool = False, pre
             # Update task metadata
             task.last_run_time = result.started_at
             task.last_status = "success" if result.success else "failed"
+            if result.success:
+                task.result_json = None
+            else:
+                task.result_json = json.dumps(
+                    {"success": False, "error": result.error or "镜像同步失败"},
+                    ensure_ascii=False,
+                )
             db.commit()
 
             # Update running log to completed
@@ -542,6 +549,11 @@ def _persist_task_state(task_id: int, status: str, error: str, *, phase: str | N
             task.last_status = status
             if phase is not None:
                 task.phase = phase
+            if status in {"failed", "cancelled"}:
+                payload: dict = {"success": False, "error": error or "任务执行失败"}
+                if status == "cancelled":
+                    payload["cancelled"] = True
+                task.result_json = json.dumps(payload, ensure_ascii=False)
             db.commit()
 
         running_log = db.query(SyncLog).filter(
@@ -784,6 +796,16 @@ async def _execute_operation_locked(
                 task.result_json = json.dumps(result_data, ensure_ascii=False)
             except (TypeError, ValueError):
                 task.result_json = None
+        elif success:
+            task.result_json = None
+        if not success:
+            payload = dict(result_data) if isinstance(result_data, dict) else {}
+            payload["success"] = False
+            payload["error"] = error or str(payload.get("error") or "任务执行失败")
+            try:
+                task.result_json = json.dumps(payload, ensure_ascii=False)
+            except (TypeError, ValueError):
+                task.result_json = json.dumps({"success": False, "error": error or "任务执行失败"}, ensure_ascii=False)
         db.commit()
         running_log.finished_at = finished_at
         running_log.status = "success" if success else "failed"

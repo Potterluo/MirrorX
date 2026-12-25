@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -425,16 +426,48 @@ def list_registries(db: Session) -> dict[str, Any]:
     return {"items": items, "total": len(items)}
 
 
-def list_registry_images(db: Session, registry: str = "", q: str = "") -> dict[str, Any]:
-    """List catalog-discovered images for configured registries only."""
+def list_registry_images(
+    db: Session,
+    registry: str = "",
+    q: str = "",
+    *,
+    page: int = 1,
+    page_size: int = 50,
+    offset: int | None = None,
+) -> dict[str, Any]:
+    """List catalog-discovered images for configured registries only.
+
+    ``q`` is applied in SQL; deduplication, ordering and slicing are applied to
+    the filtered catalog rows. ``total`` is the filtered total, not page size.
+    """
+    page = max(1, int(page))
+    page_size = max(1, int(page_size))
+    start = offset if offset is not None else (page - 1) * page_size
+    page = start // page_size + 1
     wanted = _registry_key(registry)
     configured_set = set(configured_registries())
     if wanted and wanted not in configured_set:
-        return {"items": [], "total": 0, "registry": registry}
+        return {
+            "items": [],
+            "total": 0,
+            "registry": registry,
+            "page": page,
+            "page_size": page_size,
+            "pages": 1,
+        }
+    query = db.query(RegistryImage).filter(RegistryImage.source == "catalog")
+    if configured_set:
+        query = query.filter(func.lower(RegistryImage.registry).in_(configured_set))
+    if wanted:
+        query = query.filter(func.lower(RegistryImage.registry) == wanted)
+    needle = (q or "").strip().lower()
+    if needle:
+        text = func.lower(
+            RegistryImage.registry + "/" + RegistryImage.repository + ":" + RegistryImage.tag
+        )
+        query = query.filter(text.contains(needle, autoescape=True))
     entries: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for row in db.query(RegistryImage).all():
-        if (row.source or "") != "catalog":
-            continue
+    for row in query.all():
         reg = _registry_key(row.registry)
         repo = row.repository or ""
         tag = row.tag or "latest"
@@ -455,10 +488,17 @@ def list_registry_images(db: Session, registry: str = "", q: str = "") -> dict[s
             "source": "catalog",
             "last_seen_at": _iso_utc(row.last_seen_at) or "",
         }
-    needle = (q or "").strip().lower()
-    items = [entry for entry in entries.values() if not needle or needle in f"{entry['registry']}/{entry['repository']}:{entry['tag']}".lower()]
-    items.sort(key=lambda item: (item["registry"], item["repository"], item["tag"]))
-    return {"items": items, "total": len(items), "registry": registry}
+    items = sorted(entries.values(), key=lambda item: (item["registry"], item["repository"], item["tag"]))
+    total = len(items)
+    pages = max(1, (total + page_size - 1) // page_size)
+    return {
+        "items": items[start : start + page_size],
+        "total": total,
+        "registry": registry,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+    }
 
 
 def _parse_list(value: Any) -> list:
@@ -534,6 +574,8 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
     registries_checked = 0
     discovered_repositories = 0
     excluded_repositories = 0
+    tag_scanned_repositories = 0
+    tag_skipped_repositories = 0
     for reg in targets:
         registries_checked += 1
         try:
@@ -546,6 +588,8 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
             touched_repo_refs.add(f"{registry_id}/{repo}")
         discovered_repositories += len(discovery.repositories)
         excluded_repositories += int(getattr(discovery, "excluded_repositories", 0) or 0)
+        tag_scanned_repositories += int(getattr(discovery, "tag_scanned_repositories", 0) or 0)
+        tag_skipped_repositories += int(getattr(discovery, "tag_skipped_repositories", 0) or 0)
         for error in discovery.errors:
             errors.append({str(key): str(value)[:300] for key, value in error.items()})
         for repo, tags in discovery.tags.items():
@@ -574,4 +618,7 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
         "discovered_repositories": discovered_repositories,
         "skipped_known_repositories": 0,
         "excluded_repositories": excluded_repositories,
+        "tag_scanned_repositories": tag_scanned_repositories,
+        "tag_skipped_repositories": tag_skipped_repositories,
+        "tag_truncated": tag_skipped_repositories > 0,
     }

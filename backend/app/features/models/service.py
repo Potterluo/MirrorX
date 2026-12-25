@@ -281,7 +281,8 @@ def list_models(
     sort: str = "modified",
     order: str = "desc",
     page: int = 1,
-    page_size: int = 24,
+    page_size: int = 50,
+    offset: int | None = None,
 ) -> dict[str, Any]:
     ensure_index(db)
     rows = db.query(ModelAsset).all()
@@ -313,12 +314,14 @@ def list_models(
     else:
         filtered.sort(key=lambda r: r.modified_at or "", reverse=reverse)
     total = len(filtered)
-    start = max(0, (max(1, page) - 1) * page_size)
+    page_size = max(1, int(page_size))
+    start = max(0, int(offset)) if offset is not None else max(0, (max(1, page) - 1) * page_size)
+    page = start // page_size + 1
     items = [row_to_dict(row, active_verify=active) for row in filtered[start : start + page_size]]
     return {
         "items": items,
         "total": total,
-        "page": max(1, page),
+        "page": page,
         "page_size": page_size,
         "pages": max(1, (total + page_size - 1) // page_size),
         "facets": {
