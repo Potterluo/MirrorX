@@ -8,6 +8,7 @@ import {
   Code2Icon,
   FileJsonIcon,
   FileTextIcon,
+  MegaphoneIcon,
   MonitorIcon,
   MoonIcon,
   PlusIcon,
@@ -53,6 +54,8 @@ export function CommandBar({
   onPrimary,
   primaryDisabled,
   hidePrimary = false,
+  showAnnouncement = false,
+  onOpenAnnouncement,
 }: {
   version?: string;
   search: string;
@@ -71,6 +74,8 @@ export function CommandBar({
   primaryDisabled?: boolean;
   /** Pages whose primary action lives in the page itself can hide the header primary button. */
   hidePrimary?: boolean;
+  showAnnouncement?: boolean;
+  onOpenAnnouncement?: () => void;
 }) {
   const { theme, resolvedTheme, setTheme } = useTheme();
   const activePage = page ?? 'tasks';
@@ -150,6 +155,20 @@ export function CommandBar({
             <span className="mr-2 hidden font-mono text-xs text-muted-foreground tabular-nums lg:inline">
               v{version}
             </span>
+          ) : null}
+
+          {showAnnouncement ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1.5 px-2.5 text-xs"
+              title="查看公告与使用教程"
+              aria-label="公告"
+              onClick={onOpenAnnouncement}
+            >
+              <MegaphoneIcon className="size-3.5" />
+              <span className="hidden sm:inline">公告</span>
+            </Button>
           ) : null}
 
           <DropdownMenu>

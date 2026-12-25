@@ -123,6 +123,7 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
 | `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
+| `ANNOUNCEMENT_PATH` | 空 | 可选 Markdown 公告/教程文件路径（容器内路径；可把宿主机文件挂载到容器后指向它）。配置且文件可读时，顶栏显示「公告」按钮，弹窗用 Markdown 渲染（支持 GFM 表格/任务列表/代码块，原始 HTML 不执行）；为空、缺失或超过 2MB 时不显示 |
 | `MODEL_ROOT` | 空（禁用） | 本地模型库根目录；需可读，下载任务还需可写。生产建议挂载到 `/mnt/model` |
 | `MODEL_HF_ENDPOINT` / `MODEL_HF_FALLBACK_ENDPOINTS` / `MODEL_MODELSCOPE_ENDPOINT` | 空（官方端点） | 模型下载与在线发现的上游端点 / 镜像回退端点；`MODEL_HF_FALLBACK_ENDPOINTS=none` 可显式关闭回退 |
 | `MODEL_DOWNLOAD_CONCURRENCY` / `MODEL_VERIFY_CONCURRENCY` | `2` / `1` | 模型下载、完整性校验各自独立并发槽位 |

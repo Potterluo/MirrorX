@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AppFooter } from '@/components/AppFooter';
+import { AnnouncementDialog } from '@/components/AnnouncementDialog';
 import { BlogPet } from '@/components/BlogPet';
 import { CommandBar } from '@/components/CommandBar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -25,6 +26,7 @@ import {
   useTasks,
 } from '@/hooks/useTasks';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useAnnouncement } from '@/hooks/useAnnouncement';
 import { useImageSources } from '@/hooks/useImageSearch';
 import type { BatchActionResponse, Provider, SyncTask, TaskFilters } from '@/types';
 
@@ -72,6 +74,7 @@ export default function App() {
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<'single' | 'batch'>('single');
+  const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [editTask, setEditTask] = useState<SyncTask | null>(null);
   const [pending, setPending] = useState<{
     batch?: boolean;
@@ -118,6 +121,8 @@ export default function App() {
   );
   const tasksQuery = useTasks(listParams, hasGlobalActiveWork);
   const healthQuery = useHealth();
+  const announcementQuery = useAnnouncement();
+  const announcement = announcementQuery.data;
   const imageSourcesQuery = useImageSources();
   const imageSearchEnabled = imageSourcesQuery.data?.enabled !== false;
 
@@ -539,6 +544,8 @@ export default function App() {
           setCreateOpen(true);
         }}
         createDisabled={loading}
+        showAnnouncement={!!announcement?.enabled}
+        onOpenAnnouncement={() => setAnnouncementOpen(true)}
         page={appPage}
         onNavigate={(next) => navigate(next)}
         placeholder={contextPlaceholder}
@@ -705,6 +712,12 @@ export default function App() {
         onOpenChange={(open) => {
           if (!open) setConfirmation(null);
         }}
+      />
+
+      <AnnouncementDialog
+        open={announcementOpen}
+        onOpenChange={setAnnouncementOpen}
+        announcement={announcement}
       />
     </div>
   );

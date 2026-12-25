@@ -229,3 +229,35 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ── 公告 / 教程 Markdown ─────────────────────────────────── */
+.announcement-markdown {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.announcement-markdown > :first-child { margin-top: 0; }
+.announcement-markdown > :last-child { margin-bottom: 0; }
+.announcement-markdown h1 { margin: 1.1em 0 0.55em; font-size: 20px; font-weight: 650; line-height: 1.35; }
+.announcement-markdown h2 { margin: 1.35em 0 0.55em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); font-size: 16px; font-weight: 650; line-height: 1.4; }
+.announcement-markdown h3 { margin: 1.2em 0 0.45em; font-size: 14px; font-weight: 650; }
+.announcement-markdown h4 { margin: 1em 0 0.4em; font-size: 13px; font-weight: 650; }
+.announcement-markdown p { margin: 0.55em 0; }
+.announcement-markdown ul, .announcement-markdown ol { margin: 0.55em 0; padding-left: 1.5em; }
+.announcement-markdown ul { list-style: disc; }
+.announcement-markdown ol { list-style: decimal; }
+.announcement-markdown li { margin: 0.25em 0; }
+.announcement-markdown li > p { margin: 0.2em 0; }
+.announcement-markdown a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.announcement-markdown a:hover { opacity: 0.8; }
+.announcement-markdown strong { font-weight: 650; }
+.announcement-markdown code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--secondary); font-family: var(--font-mono); font-size: 0.92em; }
+.announcement-markdown pre { margin: 0.8em 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--secondary); line-height: 1.6; }
+.announcement-markdown pre code { padding: 0; background: transparent; font-size: 12px; }
+.announcement-markdown blockquote { margin: 0.8em 0; padding: 0.1em 0 0.1em 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
+.announcement-markdown hr { margin: 1.25em 0; border-top: 1px solid var(--border); }
+.announcement-markdown table { width: 100%; margin: 0.8em 0; border-collapse: collapse; font-size: 12px; }
+.announcement-markdown th, .announcement-markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
+.announcement-markdown th { background: var(--secondary); font-weight: 600; }
+.announcement-markdown img { max-width: 100%; height: auto; border-radius: 8px; }

@@ -54,6 +54,12 @@ async function mockApi(page) {
     const json = (data, status = 200) => route.fulfill({ status, json: data });
 
     if (path === "/api/health") return json({ status: "ok", version: "1.0.0" });
+    if (path === "/api/announcement" && method === "GET") return json({
+      enabled: true,
+      title: "MirrorX 使用说明",
+      content: "这是一段 **教程**。\n\n- 第一项\n- 第二项\n\n[查看文档](https://example.com/docs)\n\n| 列 | 值 |\n| --- | --- |\n| A | B |\n\n<script>window.__announcementXss = 1</script>",
+      updated_at: "2026-12-25T03:00:00+00:00",
+    });
     if (path === "/api/tasks/stats") return json({ total: state.tasks.length, active: state.tasks.length, paused: 0, completed: 0, queued: 0, success: 0, failed: 1, running: 0, children_total: 0, model_tasks: state.tasks.filter((task) => ["model_pull", "model_verify"].includes(task.kind)).length, concurrency: { max_concurrent: 3, currently_running: 0, running_task_ids: [], slots_available: 3 } });
     if (path === "/api/tasks" && method === "GET") {
       let items = state.tasks;
@@ -143,6 +149,22 @@ test.describe("MirrorX artifact console", () => {
     const search = page.getByPlaceholder("搜索任务：镜像、模型或仓库…");
     await search.fill("nginx");
     await expect.poll(() => state.requests.some((req) => req.path === "/api/tasks" && req.search.includes("search=nginx"))).toBe(true);
+  });
+
+  test("announcement markdown renders safely in the header dialog", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/#/tasks");
+    await page.getByRole("button", { name: "公告", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "MirrorX 使用说明" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "MirrorX 使用说明" })).toBeVisible();
+    await expect(dialog.getByText("第一项", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "查看文档" })).toHaveAttribute("href", "https://example.com/docs");
+    await expect(dialog.locator("table")).toBeVisible();
+    await expect(dialog.locator("script")).toHaveCount(0);
+    expect(await page.evaluate(() => window.__announcementXss)).toBeUndefined();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
   });
 
   test("model library drawer binds upstream and completes a verification task", async ({ page }) => {

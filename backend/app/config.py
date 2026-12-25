@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # Default target registry prefix for the web UI's "new task" form and the
     # Agent API fallback. Set via DEFAULT_TARGET_REGISTRY env var.
     DEFAULT_TARGET_REGISTRY: str = "registry.example.com/your-project"
+    # Optional Markdown file shown as the header "公告" dialog. Empty/unreadable
+    # hides the entry. The path is resolved inside the container/host process.
+    ANNOUNCEMENT_PATH: str = ""
 
     # Database
     DB_PATH: str = "data/sync.db"

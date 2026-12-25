@@ -559,3 +559,10 @@ export interface RegistryImageListResponse {
   total: number;
   registry: string;
 }
+
+export interface AnnouncementResponse {
+  enabled: boolean;
+  title?: string;
+  content?: string;
+  updated_at?: string | null;
+}

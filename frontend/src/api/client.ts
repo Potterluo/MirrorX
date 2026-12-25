@@ -2,6 +2,7 @@
 
 import type {
   ActionResponse,
+  AnnouncementResponse,
   BatchActionResponse,
   BatchCreateResponse,
   CronDescribeResponse,
@@ -287,6 +288,7 @@ export const apiClient = {
 
   // ── Health ────────────────────────────────────────────────────
   getHealth: (): Promise<HealthResponse> => request('/health'),
+  getAnnouncement: (): Promise<AnnouncementResponse> => request('/announcement'),
 
   // ── Models ────────────────────────────────────────────────────
   listModels: (params: {

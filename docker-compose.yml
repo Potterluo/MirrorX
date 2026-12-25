@@ -17,6 +17,8 @@ services:
     environment:
       - DB_PATH=/app/data/sync.db
       - LOG_LEVEL=INFO
+      # Optional Markdown announcement/tutorial (mount the file into the container):
+      # - ANNOUNCEMENT_PATH=/app/announcement.md
       - DEFAULT_RETRY_COUNT=3
       # Total budget of a single sync attempt (read output + wait for process exit)
       - SYNC_TIMEOUT=3600
