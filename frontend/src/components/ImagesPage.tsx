@@ -186,7 +186,7 @@ function SyncDialog({
 
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[560px]">
+      <DialogContent className="artifact-root gap-0 overflow-hidden p-0 sm:max-w-[560px]">
         <DialogHeader className="modal-head flex-row items-center gap-3 border-b px-5 py-4 pr-12 text-left">
           <div className="min-w-0 flex-1">
             <DialogTitle>新建镜像摆渡任务</DialogTitle>
@@ -540,7 +540,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
 
       {selectedRegistryRepoGroup ? (
         <Sheet open onOpenChange={(next) => { if (!next) setSelectedRegistryRepo(null); }}>
-          <SheetContent aria-label="仓库详情" showCloseButton={false}>
+          <SheetContent aria-label="仓库详情" showCloseButton={false} className="artifact-root">
             <SheetTitle className="sr-only">仓库详情</SheetTitle>
             <div className="drawer-top">
               <div className="drawer-overline">REGISTRY<i /><span className="muted">仓库详情</span></div>
@@ -598,16 +598,13 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                 </div>
               </div>
             </div>
-            <div className="drawer-footer justify-end">
-              <Button type="button" onClick={() => setSelectedRegistryRepo(null)}>关闭</Button>
-            </div>
           </SheetContent>
         </Sheet>
       ) : null}
 
       {selectedBundle ? (
         <Sheet open onOpenChange={(next) => { if (!next) setSelectedBundle(null); }}>
-          <SheetContent aria-label="离线镜像包详情" showCloseButton={false}>
+          <SheetContent aria-label="离线镜像包详情" showCloseButton={false} className="artifact-root">
             <SheetTitle className="sr-only">离线镜像包详情</SheetTitle>
             <div className="drawer-top">
               <div className="drawer-overline">IMAGE BUNDLE<i /><span className="muted">离线镜像包</span></div>
@@ -678,7 +675,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   <span className="provider-mark-light" style={{ color: 'var(--primary)' }}><LayersIcon size={15} /></span>
                   <div className="provider-copy"><div className="provider-repo">manifest {selectedBundle.manifest_digest || '—'}</div><div className="provider-meta">{selectedBundle.blobs} 个 blob · 保留原始 digest · 多架构</div></div>
                 </div>
-                <p className="panel-note">离线包由 OCI layout 与 bundle.json 组成；导出的 tar 与 sidecar 保存在 IMAGE_STORE_PATH/exports 下。本期只做导出，不提供导入或推送到 Registry。</p>
                 {selectedBundle.error ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{selectedBundle.error}</span></div> : null}
               </div>
               <div className="metric-grid">
@@ -695,9 +691,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   <div className="config-item"><div className="config-label">OCI layout</div><div className="config-value">{selectedBundle.oci_path || '—'}</div></div>
                 </div>
               </div>
-            </div>
-            <div className="drawer-footer justify-end">
-              <Button type="button" onClick={() => setSelectedBundle(null)}>关闭</Button>
             </div>
           </SheetContent>
         </Sheet>

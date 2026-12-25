@@ -788,7 +788,7 @@ export function ModelsPage({
 
       {selectedId ? (
         <Sheet open onOpenChange={(next) => { if (!next) closeDrawer(); }}>
-          <SheetContent aria-label="模型详情" showCloseButton={false}>
+          <SheetContent aria-label="模型详情" showCloseButton={false} className="artifact-root">
             <SheetTitle className="sr-only">模型详情</SheetTitle>
             <div className="drawer-top">
               <div className="drawer-overline">MODEL DETAIL<i /><span className="muted">资产详情</span></div>
@@ -814,10 +814,6 @@ export function ModelsPage({
                     {detail.formats.map((format) => <span key={format} className="chip chip-blue">{format}</span>)}
                     <span className="chip chip-outline">{detail.file_count} 个文件</span>
                   </div>
-                  <div className="notice">
-                    <ShieldCheckIcon size={15} />
-                    <div><strong>只读模型文件</strong><span>MirrorX 不会修改、移动或删除模型文件；仅可能写入隐藏校验清单 <code>.mirrorx-integrity.json</code>。</span></div>
-                  </div>
                   <div className="path-block">
                     <div className="path-head"><span>模型完整路径</span><Button type="button" variant="ghost" size="xs" className="h-auto px-1.5 py-0.5 text-[11px]" onClick={() => { void navigator.clipboard?.writeText(detail.path); toast.success('已复制完整路径'); }}><CopyIcon size={11} />复制</Button></div>
                     <code>{detail.path}</code>
@@ -827,14 +823,14 @@ export function ModelsPage({
                     <div className="integrity-head">
                       <div className="integrity-title">
                         <span className="integrity-icon"><ShieldCheckIcon size={15} /></span>
-                        <div><h3>上游一致性与完整性</h3><p>按上游文件清单逐文件核对大小与哈希，结果保存在模型目录的隐藏清单中。</p></div>
+                        <div><h3>上游一致性与完整性</h3></div>
                       </div>
                       <span className={`integrity-badge ${currentStatusMeta.cls}`}>{currentStatusMeta.label}</span>
                     </div>
 
                     {bindOpen ? (
                       <form className="bind-form" onSubmit={(event) => { event.preventDefault(); void submitBind(); }} noValidate>
-                        <p className="bind-help">{integrity?.bound ? '修改上游绑定后会在模型目录中重写隐藏校验清单，不会修改模型文件。' : '此目录尚未绑定上游。绑定后会在目录内写入隐藏清单，记录上游仓库、版本、commit 与每个文件的哈希；不会修改模型文件。'} <code>.mirrorx-integrity.json</code></p>
+                        <p className="bind-help">{integrity?.bound ? '修改绑定会重写隐藏校验清单，不会修改模型文件。' : '绑定上游后会在目录内写入校验清单，不会修改模型文件。'}</p>
                         <div className="form-grid">
                           <div className="field" style={{ gridColumn: '1 / -1' }}>
                             <label>模型来源</label>
@@ -889,12 +885,11 @@ export function ModelsPage({
                           <span>清单 {integrity.manifest.file_count ?? '—'} 个文件 · {formatBytes(integrity.manifest.total_bytes)}</span>
                           <span>写入于 {formatDateTime(integrity.manifest.generated_at)}</span>
                         </div>
-                        <p className="panel-note">隐藏清单 <code>.mirrorx-integrity.json</code> 只记录上游来源、版本、commit 与文件哈希，不包含 Token；不会修改模型文件。</p>
                         {activeVerifying ? (
                           <div className="check-summary">
                             <div className="check-head"><strong>正在校验本地文件与上游…</strong><span>后台任务</span></div>
                             <div className="progress"><i style={{ width: integrity?.active_task?.progress_total ? `${Math.min(100, Math.round((integrity.active_task.progress_current || 0) * 100 / integrity.active_task.progress_total))}%` : '35%' }} /></div>
-                            <p className="ok-line" style={{ color: 'var(--primary)' }}><LoaderCircleIcon size={13} className="spin" />逐文件读取并计算哈希中，可在摆渡任务中查看日志</p>
+                            <p className="ok-line" style={{ color: 'var(--primary)' }}><LoaderCircleIcon size={13} className="spin" />后台校验中，可在摆渡任务查看日志</p>
                           </div>
                         ) : lastCheck ? (
                           <div className="check-summary">
@@ -927,19 +922,19 @@ export function ModelsPage({
                             ) : null}
                           </div>
                         ) : (
-                          <p className="ok-line" style={{ color: 'var(--muted)' }}><InfoIcon size={13} />尚未校验。点击下方按钮开始与上游比对本地文件。</p>
+                          <p className="ok-line" style={{ color: 'var(--muted)' }}><InfoIcon size={13} />尚未校验</p>
                         )}
                         <div className="actions-row">
                           <Button type="button" size="sm" disabled={activeVerifying} onClick={() => void verify()}>
                             {activeVerifying ? <LoaderCircleIcon size={13} className="spin" /> : <ShieldCheckIcon size={13} />}
                             {activeVerifying ? '正在校验…' : lastCheck ? '重新校验' : '校验完整性'}
                           </Button>
-                          {activeVerifying ? <span className="busy-text">校验在后台任务中执行，可关闭抽屉后在「摆渡任务」查看日志。</span> : null}
+                          {activeVerifying ? <span className="busy-text">后台校验中，可在摆渡任务查看日志。</span> : null}
                         </div>
                       </>
                     ) : (
                       <>
-                        <p className="bind-help">此目录尚未绑定上游。绑定后会在目录内写入隐藏清单，记录上游仓库、版本、commit 与每个文件的哈希；不会修改模型文件。</p>
+                        <p className="bind-help">绑定后可校验文件完整性，不会修改模型文件。</p>
                         <div className="actions-row">
                           <Button type="button" size="sm" onClick={() => openBind(false)}><ShieldCheckIcon size={13} />绑定上游</Button>
                         </div>
@@ -952,17 +947,18 @@ export function ModelsPage({
                     <div className="metric"><div className="metric-label"><LayersIcon size={12} /> 文件数量</div><div className="metric-value">{detail.file_count}<em> 个</em></div></div>
                     <div className="metric"><div className="metric-label"><ClockIcon size={12} /> 最近更新</div><div className="metric-value" style={{ fontSize: 10.5 }}>{formatRelative(detail.modified_at)}</div></div>
                   </div>
-                  <div className="drawer-section">
-                    <div className="section-head"><h3>模型配置</h3><span className="meta">读取自目录内配置文件</span></div>
-                    <div className="config-grid">
-                      {Object.entries(detail.metadata || {}).slice(0, 8).map(([key, value]) => (
-                        <div className="config-item" key={key}><div className="config-label">{key}</div><div className="config-value">{String(value)}</div></div>
-                      ))}
-                      {Object.keys(detail.metadata || {}).length === 0 ? <div className="config-item"><div className="config-label">配置</div><div className="config-value">目录内未发现可读取的模型配置</div></div> : null}
+                  {Object.keys(detail.metadata || {}).length > 0 ? (
+                    <div className="drawer-section">
+                      <div className="section-head"><h3>模型配置</h3></div>
+                      <div className="config-grid">
+                        {Object.entries(detail.metadata || {}).slice(0, 8).map(([key, value]) => (
+                          <div className="config-item" key={key}><div className="config-label">{key}</div><div className="config-value">{String(value)}</div></div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  ) : null}
                   <div className="drawer-section">
-                    <div className="section-head"><h3>文件</h3><span className="meta">{detail.file_count} 个文件 · 隐藏文件与 SDK 缓存不展示</span></div>
+                    <div className="section-head"><h3>文件</h3><span className="meta">{detail.file_count} 个</span></div>
                     <div className="file-list" style={{ maxHeight: '18rem', overflowY: 'auto' }}>
                       {(detail.files || []).map((file) => (
                         <div className="file-row" key={file.path}>
@@ -981,14 +977,10 @@ export function ModelsPage({
                         </div>
                       ))}
                     </div>
-                    {detail.files_truncated ? <p className="panel-note">仅返回部分文件：后端仅返回了部分文件清单（模型共 {detail.file_count} 个文件），完整文件清单请到模型目录 <code>{detail.path}</code> 查看。</p> : null}
+                    {detail.files_truncated ? <p className="panel-note">仅展示部分文件，完整清单请查看模型目录。</p> : null}
                   </div>
                 </>
               ) : null}
-            </div>
-            <div className="drawer-footer">
-              <Button type="button" size="sm" onClick={() => { if (detail) { void navigator.clipboard?.writeText(detail.path); toast.success('已复制完整路径'); } }}><CopyIcon size={14} />复制完整路径</Button>
-              <Button type="button" variant="outline" size="sm" onClick={closeDrawer}>关闭</Button>
             </div>
           </SheetContent>
         </Sheet>

@@ -1317,7 +1317,7 @@ select.ctrl {
   gap: 8px;
   color: var(--primary);
   font-family: "Geist Mono Variable", ui-monospace, Consolas, monospace;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 620;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1381,9 +1381,10 @@ select.ctrl {
 
 .drawer-hero-copy .sub {
   margin: 3px 0 0;
-  color: var(--faint);
+  color: var(--muted);
   font-family: "Geist Mono Variable", ui-monospace, Consolas, monospace;
-  font-size: 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -1392,7 +1393,7 @@ select.ctrl {
   align-items: center;
   gap: 4px;
   color: var(--success);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 560;
 }
 
@@ -1448,8 +1449,8 @@ select.ctrl {
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
-  color: var(--faint);
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 10.5px;
   letter-spacing: 0.03em;
 }
 
@@ -1460,8 +1461,8 @@ select.ctrl {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--faint);
-  font-size: 9.5px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .path-head button:hover {
@@ -1497,8 +1498,8 @@ select.ctrl {
   display: flex;
   align-items: center;
   gap: 5px;
-  color: var(--faint);
-  font-size: 9.5px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .metric-value {
@@ -1540,8 +1541,8 @@ select.ctrl {
 }
 
 .section-head .meta {
-  color: var(--faint);
-  font-size: 9.5px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .integrity-panel {
@@ -1588,7 +1589,7 @@ select.ctrl {
 .integrity-title p {
   margin: 2px 0 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -1600,7 +1601,7 @@ select.ctrl {
   min-height: 22px;
   padding: 1px 7px;
   border-radius: 5px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 610;
   white-space: nowrap;
 }
@@ -1691,14 +1692,14 @@ select.ctrl {
   flex-wrap: wrap;
   gap: 3px 12px;
   margin-top: 6px;
-  color: var(--faint);
-  font-size: 9.5px;
+  color: var(--muted);
+  font-size: 10.5px;
 }
 
 .panel-note {
   margin: 6px 0 0;
-  color: var(--faint);
-  font-size: 9.5px;
+  color: var(--muted);
+  font-size: 11px;
   line-height: 1.55;
 }
 
@@ -1800,7 +1801,7 @@ select.ctrl {
   gap: 5px;
   margin: 7px 0 0;
   color: var(--success);
-  font-size: 9.5px;
+  font-size: 10.5px;
   line-height: 1.5;
 }
 
@@ -1910,7 +1911,7 @@ select.ctrl {
 .bind-help {
   margin: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11.5px;
   line-height: 1.55;
 }
 
@@ -2035,8 +2036,8 @@ select.ctrl {
 }
 
 .config-label {
-  color: var(--faint);
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 10.5px;
 }
 
 .config-value {
@@ -2088,9 +2089,9 @@ select.ctrl {
 }
 
 .file-meta {
-  color: var(--faint);
+  color: var(--muted);
   font-family: "Geist Mono Variable", ui-monospace, Consolas, monospace;
-  font-size: 9px;
+  font-size: 10.5px;
   white-space: nowrap;
 }
 

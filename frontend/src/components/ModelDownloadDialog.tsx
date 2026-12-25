@@ -72,7 +72,7 @@ export function ModelDownloadDialog({ open, initial, onClose, onCreated }: Model
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+      <DialogContent className="artifact-root gap-0 overflow-hidden p-0 sm:max-w-[640px]">
         <DialogHeader className="modal-head flex-row items-center gap-3 border-b px-5 py-4 pr-12 text-left">
           <DownloadOrgMark repo={repoPreview} />
           <div className="min-w-0 flex-1">

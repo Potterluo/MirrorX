@@ -7,14 +7,13 @@ import {
   ArrowDownIcon,
   CheckIcon,
   CopyIcon,
-  Maximize2Icon,
-  Minimize2Icon,
   XIcon,
 } from 'lucide-react';
 
 import { apiClient } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -67,13 +66,11 @@ type StreamState = 'idle' | 'connecting' | 'connected' | 'done' | 'error';
 function InspectorLogs({
   taskId,
   containerRef,
-  maximized,
   active,
   taskActive,
 }: {
   taskId: number;
   containerRef: RefObject<HTMLDivElement | null>;
-  maximized: boolean;
   active: boolean;
   taskActive: boolean;
 }) {
@@ -259,10 +256,7 @@ function InspectorLogs({
             const element = event.currentTarget;
             setAutoScroll(element.scrollHeight - element.scrollTop - element.clientHeight < 32);
           }}
-          className={cn(
-            'min-h-32 flex-1 overflow-auto rounded-lg border bg-[#0a0b0e] p-3 font-mono text-[12.5px] leading-[1.75] text-[#c9d2e0] outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-            maximized && 'overflow-x-auto',
-          )}
+          className="min-h-32 flex-1 overflow-auto rounded-lg border bg-[#0a0b0e] p-3 font-mono text-[12.5px] leading-[1.75] text-[#c9d2e0] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           {logsQuery.isLoading ? (
             <div className="flex flex-col gap-1.5" aria-hidden>
@@ -283,7 +277,7 @@ function InspectorLogs({
           ) : (
             <>
               {lines.map((line, index) => (
-                <div key={index} className={cn(maximized ? 'whitespace-pre' : 'break-all whitespace-pre-wrap')}>{line}</div>
+                <div key={index} className="break-all whitespace-pre-wrap">{line}</div>
               ))}
               {runningLog && streamState === 'done' && (
                 <div className="mt-1.5 border-t border-border pt-1 font-semibold text-info">实时输出已结束</div>
@@ -346,7 +340,6 @@ function InspectorLogs({
 export function TaskInspector({
   task,
   open,
-  pinned,
   isChildrenView,
   parentChildrenStats,
   parentId,
@@ -354,11 +347,11 @@ export function TaskInspector({
   onViewChildren,
   onEdit,
   onClose,
+  onMoveSelection,
   onDeleted,
 }: {
   task: SyncTask | null;
   open: boolean;
-  pinned: boolean;
   isChildrenView: boolean;
   parentChildrenStats: SyncTask['children_stats'];
   parentId: string;
@@ -366,6 +359,7 @@ export function TaskInspector({
   onViewChildren: (id: number) => void;
   onEdit: (task: SyncTask) => void;
   onClose: () => void;
+  onMoveSelection: (delta: number) => void;
   onDeleted: () => void;
 }) {
   const runMutation = useRunTask();
@@ -374,12 +368,8 @@ export function TaskInspector({
   const resumeMutation = useResumeTask();
   const deleteMutation = useDeleteTask();
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [maximized, setMaximized] = useState(false);
   const [confirmation, setConfirmation] = useState<{ type: 'cancel' | 'delete'; task: SyncTask } | null>(null);
 
-  useEffect(() => {
-    if (!open) setMaximized(false);
-  }, [open]);
 
   function isBusy(key: string) {
     return !!busy[key];
@@ -465,19 +455,24 @@ export function TaskInspector({
 
   return (
     <>
-      <aside
-        data-state={open ? 'open' : 'closed'}
-        data-maximized={maximized}
-        data-slot="task-drawer"
-        aria-label="任务检查器"
-        aria-hidden={!open}
-        inert={!open}
-        className={cn(
-          'fixed inset-y-0 right-0 z-40 flex min-h-0 w-full flex-col border-l bg-card shadow-2xl transition-[transform,width]',
-          open ? 'translate-x-0 duration-[250ms]' : 'pointer-events-none translate-x-full duration-150',
-          maximized ? 'sm:w-[min(85vw,1100px)]' : 'sm:w-[560px]',
-        )}
-      >
+      <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+        <SheetContent
+          aria-label="任务检查器"
+          showCloseButton={false}
+          className="w-[min(780px,100vw)]"
+          onKeyDown={(event) => {
+            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return;
+            if (event.key === 'j' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              onMoveSelection(1);
+            } else if (event.key === 'k' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              onMoveSelection(-1);
+            }
+          }}
+        >
+          <SheetTitle className="sr-only">任务检查器</SheetTitle>
         {!task ? (
           <div className="flex flex-1 items-center justify-center px-6 text-center text-muted-foreground">
             {isChildrenView ? '选择子任务查看详情' : '选择任务查看详情'}
@@ -497,20 +492,9 @@ export function TaskInspector({
                 <span className="font-mono tabular-nums">#{task.id}</span>
                 <span className="truncate">· {name}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    title={maximized ? '还原宽度' : '最大化抽屉'}
-                    aria-label={maximized ? '还原抽屉宽度' : '最大化抽屉'}
-                    onClick={() => setMaximized((value) => !value)}
-                  >
-                    {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
+                  <Button variant="ghost" size="icon-xs" title="关闭检查器" aria-label="关闭检查器" onClick={onClose}>
+                    <XIcon />
                   </Button>
-                  {pinned && (
-                    <Button variant="ghost" size="icon-xs" title="关闭检查器" aria-label="关闭检查器" onClick={onClose}>
-                      <XIcon />
-                    </Button>
-                  )}
                   <TaskKindBadge task={task} variant="tag" />
                 </span>
               </div>
@@ -558,7 +542,6 @@ export function TaskInspector({
             <InspectorLogs
               taskId={task.id}
               containerRef={terminalRef}
-              maximized={maximized}
               active={open}
               taskActive={['queued', 'running'].includes(task.last_status)}
             />
@@ -589,7 +572,8 @@ export function TaskInspector({
             </div>
           </>
         )}
-      </aside>
+        </SheetContent>
+      </Sheet>
 
       <ConfirmDialog
         open={!!confirmation}

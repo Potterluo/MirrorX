@@ -444,7 +444,7 @@ async function openDrawerOnFirstRow(page) {
 }
 
 test.describe("MirrorX Dashboard", () => {
-  test("clicking another row switches drawer content without closing", async ({ page }) => {
+  test("moving selection while the task drawer is open switches drawer content without closing", async ({ page }) => {
     await mockApi(page, {
       tasks: [
         BASE_TASK,
@@ -455,12 +455,12 @@ test.describe("MirrorX Dashboard", () => {
     await page.waitForSelector('[role="row"][data-task-id]', { timeout: 10000 });
 
     await page.locator('[role="row"][data-task-id]').first().click();
-    await expect(drawer(page)).toHaveAttribute("data-state", "open");
+    await expect(drawer(page)).toBeVisible();
     await expect(drawer(page)).toContainText("#1");
 
-    // 点击行 B：内容切换且保持打开（不关闭再打开）
-    await page.locator('[role="row"][data-task-id]').nth(1).click();
-    await expect(drawer(page)).toHaveAttribute("data-state", "open");
+    // j 键切换选中行：内容跟随且 Drawer 保持打开
+    await page.keyboard.press("j");
+    await expect(drawer(page)).toBeVisible();
     await expect(drawer(page)).toContainText("#2");
   });
 
@@ -472,32 +472,21 @@ test.describe("MirrorX Dashboard", () => {
     await openDrawerOnFirstRow(page);
     await expect(drawer(page)).toHaveAttribute("data-state", "open");
 
-    // 点击抽屉外的统计条左缘 → 关闭
-    await page.getByLabel("任务统计").click({ position: { x: 8, y: 8 } });
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    // 点击 Drawer 遮罩 → 关闭
+    await page.locator('[data-slot="sheet-overlay"]').click({ position: { x: 8, y: 8 } });
+    await expect(drawer(page)).toBeHidden();
   });
 
-  test("maximize toggle switches drawer width", async ({ page }) => {
+  test("task drawer uses a fixed wider width without a maximize control", async ({ page }) => {
     await mockApi(page);
     await page.goto("/");
     await page.waitForSelector('[role="row"][data-task-id]', { timeout: 10000 });
 
     await openDrawerOnFirstRow(page);
-    let box = await drawer(page).boundingBox();
-    expect(Math.round(box.width)).toBe(560);
-
-    await drawer(page).getByRole("button", { name: "最大化抽屉" }).click();
-    await page.waitForTimeout(350);
-    box = await drawer(page).boundingBox();
-    const expected = Math.min(page.viewportSize().width * 0.85, 1100);
-    expect(Math.abs(box.width - expected)).toBeLessThan(2);
-    await expect(drawer(page)).toHaveAttribute("data-maximized", "true");
-
-    await drawer(page).getByRole("button", { name: "还原抽屉宽度" }).click();
-    await page.waitForTimeout(350);
-    box = await drawer(page).boundingBox();
-    expect(Math.round(box.width)).toBe(560);
-    await expect(drawer(page)).toHaveAttribute("data-maximized", "false");
+    const box = await drawer(page).boundingBox();
+    expect(Math.round(box.width)).toBe(780);
+    await expect(drawer(page).getByRole("button", { name: "最大化抽屉" })).toHaveCount(0);
+    await expect(drawer(page).getByRole("button", { name: "还原抽屉宽度" })).toHaveCount(0);
   });
 
   test("empty state shows CTA and opens the create form", async ({ page }) => {
@@ -546,7 +535,7 @@ test.describe("MirrorX Dashboard", () => {
     await page.waitForSelector('[role="row"][data-task-id]', { timeout: 10000 });
 
     // 默认关闭
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    await expect(drawer(page)).toBeHidden();
     // 点击行 = 选中并打开（钉住）
     await page.locator('[role="row"][data-task-id]').first().click();
     await expect(drawer(page)).toHaveAttribute("data-state", "open");
@@ -559,7 +548,6 @@ test.describe("MirrorX Dashboard", () => {
     await expect(drawer(page)).toContainText("源 跳过 · 目标 跳过");
 
     // 抽屉占满视口高度，避免响应式命令栏高度耦合
-    await openDrawerOnFirstRow(page);
     const box = await drawer(page).boundingBox();
     const vh = page.viewportSize().height;
     expect(box.y).toBe(0);
@@ -584,10 +572,10 @@ test.describe("MirrorX Dashboard", () => {
 
     // esc 显式关闭；j/k 仍可移动选中
     await page.keyboard.press("Escape");
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    await expect(drawer(page)).toBeHidden();
     await page.keyboard.press("j");
     await expect(page.locator('[role="row"][data-task-id]').nth(1)).toHaveAttribute("aria-selected", "true");
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    await expect(drawer(page)).toBeHidden();
   });
 
   test("j key moves selection and pinned drawer follows", async ({ page }) => {
@@ -610,7 +598,7 @@ test.describe("MirrorX Dashboard", () => {
     await expect(drawer(page)).toContainText("#1");
     // esc 关闭抽屉但不清空选中（行仍选中）
     await page.keyboard.press("Escape");
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    await expect(drawer(page)).toBeHidden();
     await expect(page.locator('[role="row"][data-task-id]').first()).toHaveAttribute("aria-selected", "true");
   });
 
@@ -813,7 +801,7 @@ test.describe("MirrorX Dashboard", () => {
     await page.locator('button[title="删除"]').first().click();
     await page.getByRole("button", { name: "确认删除", exact: true }).click();
     await expect(page.getByText("已删除", { exact: false }).first()).toBeVisible();
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    await expect(drawer(page)).toBeHidden();
   });
 
   test("shows batch bar when rows are checked", async ({ page }) => {
@@ -1092,7 +1080,7 @@ test.describe("MirrorX Dashboard", () => {
     await newTaskBtn(page).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
-    await expect(drawer(page)).toHaveAttribute("data-state", "closed");
+    await expect(drawer(page)).toBeHidden();
     await page.getByRole("button", { name: "取消", exact: true }).click();
 
     const search = page.getByRole("textbox", { name: "搜索镜像名" });

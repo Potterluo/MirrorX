@@ -261,24 +261,6 @@ export default function App() {
 
   const closeDrawer = useCallback(() => setPinned(false), []);
 
-  // 点外部关闭（非模态组合：列表保持可点）：
-  // 抽屉打开期间，点击目标不在抽屉内 / 任务行内 / 批量条内 → 关闭抽屉。
-  // 点击其他任务行 = 切换选中并使抽屉内容跟随（选中模型已支持，不重复关闭再打开）。
-  useEffect(() => {
-    if (!pinned) return;
-    function onPointerDown(e: PointerEvent) {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest('[data-slot="task-drawer"]')) return;
-      if (target.closest('[role="row"]')) return;
-      if (target.closest('[data-batch-bar]')) return;
-      if (target.closest('[role="dialog"], [role="menu"], [data-slot="select-content"]')) return;
-      setPinned(false);
-    }
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [pinned]);
-
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -659,7 +641,6 @@ export default function App() {
       <TaskInspector
         task={drawerTask}
         open={drawerOpen}
-        pinned={pinned}
         isChildrenView={isChildrenView}
         parentChildrenStats={isChildrenView ? parentStats : null}
         parentId={filters.parentId}
@@ -667,6 +648,7 @@ export default function App() {
         onViewChildren={handleViewChildren}
         onEdit={(task) => setEditTask(task)}
         onClose={closeDrawer}
+        onMoveSelection={moveSelection}
         onDeleted={() => {
           lastDrawerTaskRef.current = null;
           setSelectedTaskId(null);
