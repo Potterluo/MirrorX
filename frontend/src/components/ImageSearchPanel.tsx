@@ -360,6 +360,9 @@ export function ImageSearchPanel({
   const checkRequestRef = useRef(0);
   const platformRequestRef = useRef(0);
   const autoTagAppliedRef = useRef<string | null>(null);
+  const autoTagPreferredRef = useRef<string | null>(null);
+  const autoCheckKeyRef = useRef<string | null>(null);
+  const autoInspectKeyRef = useRef<string | null>(null);
   const tagEditedRef = useRef(false);
   const setupBodyRef = useRef<HTMLDivElement | null>(null);
   const availabilityRef = useRef<HTMLDivElement | null>(null);
@@ -447,6 +450,7 @@ export function ImageSearchPanel({
   const availableMirrors = (checkMutation.data?.results ?? []).filter((row) => row.available === true);
   const exportSourceValue = selectedAvailability?.id ?? UPSTREAM_SOURCE;
   const canPick = !!selected && isTagValid;
+  const exportAvailable = enableExport || onExport !== undefined;
 
   function clearSelection() {
     checkRequestRef.current += 1;
@@ -455,6 +459,9 @@ export function ImageSearchPanel({
     setTag('latest');
     setTagFilter('');
     autoTagAppliedRef.current = null;
+    autoTagPreferredRef.current = null;
+    autoCheckKeyRef.current = null;
+    autoInspectKeyRef.current = null;
     tagEditedRef.current = false;
     checkMutation.reset();
   }
@@ -484,6 +491,9 @@ export function ImageSearchPanel({
     setTag(item.latest_tag ?? 'latest');
     setTagFilter('');
     autoTagAppliedRef.current = null;
+    autoTagPreferredRef.current = null;
+    autoCheckKeyRef.current = null;
+    autoInspectKeyRef.current = null;
     tagEditedRef.current = false;
     checkMutation.reset();
   }
@@ -491,6 +501,8 @@ export function ImageSearchPanel({
   function updateTag(nextTag: string, options?: { user?: boolean }) {
     if (options?.user) tagEditedRef.current = true;
     checkRequestRef.current += 1;
+    autoCheckKeyRef.current = null;
+    autoInspectKeyRef.current = null;
     setTag(nextTag);
     setChosenSourceId(null);
     checkMutation.reset();
@@ -510,6 +522,7 @@ export function ImageSearchPanel({
         : tags.includes('latest')
           ? 'latest'
           : tags[0] ?? selected.latest_tag ?? 'latest';
+    autoTagPreferredRef.current = preferred;
     // Keep the current tag (and any in-flight availability probe for it)
     // when the auto-selected default already matches it.
     if (preferred !== tag.trim()) updateTag(preferred);
@@ -517,6 +530,29 @@ export function ImageSearchPanel({
     // the ref above gates the one-time application per selected reference.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tagsQuery.data, selected, tag]);
+
+  // Once a repository and a valid tag are selected, probe the available
+  // sources automatically. Debounce manual tag typing so intermediate input
+  // values do not fire a request per keystroke. Waiting for the tag list also
+  // prevents probing a provisional "latest" before the preferred tag arrives.
+  useEffect(() => {
+    if (!selected || !isTagValid) return;
+    if (tagsQuery.isFetching) return;
+    if (tagsQuery.data && !tagEditedRef.current) {
+      const preferred = autoTagPreferredRef.current;
+      if (preferred && tag.trim() !== preferred) return;
+    }
+    const key = `${selected.reference}:${tag.trim()}`;
+    if (autoCheckKeyRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      if (autoCheckKeyRef.current === key) return;
+      handleCheckAvailability();
+    }, 450);
+    return () => window.clearTimeout(timer);
+    // handleCheckAvailability is defined from this render's selected/tag; the
+    // key and debounce above gate automatic execution to one request per tag.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, tag, isTagValid, tagsQuery.isFetching, tagsQuery.data]);
 
   // New selections start at the top of the setup panel; once a probe finishes,
   // bring the availability list into view inside the panel's own scroll area.
@@ -545,6 +581,7 @@ export function ImageSearchPanel({
     if (!selected || !isTagValid) return;
     const reference = selected.reference;
     const currentTag = tag.trim();
+    autoCheckKeyRef.current = `${reference}:${currentTag}`;
     const requestId = ++checkRequestRef.current;
     setChosenSourceId(null);
     checkMutation.mutate(
@@ -569,6 +606,7 @@ export function ImageSearchPanel({
   // tag + chosen source). Any change invalidates the previous platform list.
   useEffect(() => {
     platformRequestRef.current += 1;
+    autoInspectKeyRef.current = null;
     setPlatforms([]);
     setSelectedPlatform(ALL_PLATFORMS);
     setPlatformsError('');
@@ -576,6 +614,31 @@ export function ImageSearchPanel({
     setExportError('');
     setInspectingPlatforms(false);
   }, [effectiveImage]);
+
+  // Architecture probing follows the selected tag and the chosen source.
+  // Wait for the source probe to settle so we inspect the effective mirror
+  // (or the upstream reference when no mirror is available), then re-run
+  // automatically whenever the user switches the source.
+  useEffect(() => {
+    if (!exportAvailable || !selected || !isTagValid) return;
+    if (inspectingPlatforms || checkMutation.isPending) return;
+    if (!checkMutation.data && !checkMutation.isError) return;
+    if (!effectiveImage || autoInspectKeyRef.current === effectiveImage) return;
+    autoInspectKeyRef.current = effectiveImage;
+    void handleInspectPlatforms();
+    // handleInspectPlatforms and effectiveImage are intentionally read from
+    // this render; the ref above prevents duplicate auto inspections.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    exportAvailable,
+    selected,
+    isTagValid,
+    inspectingPlatforms,
+    checkMutation.isPending,
+    checkMutation.data,
+    checkMutation.isError,
+    effectiveImage,
+  ]);
 
   async function handleInspectPlatforms() {
     if (!selected || !isTagValid || inspectingPlatforms) return;
@@ -724,7 +787,6 @@ export function ImageSearchPanel({
 
   const embedded = externalQuery !== undefined || hideSearchBar;
   const isPage = layout === 'page';
-  const exportAvailable = enableExport || onExport !== undefined;
 
   return (
     <div className="flex flex-col gap-3">

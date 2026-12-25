@@ -100,6 +100,7 @@ async function mockApi(page) {
       return json({ query: q, page: 1, page_size: 50, results: [{ source: "dockerhub", source_name: "Docker Hub", registry: "docker.io", repository: `library/${q}`, reference: `docker.io/library/${q}`, name: q, description: "示例镜像", url: "", official: true, stars: null, pulls: 1000, updated_at: now, latest_tag: "latest" }], sources: [{ id: "dockerhub", name: "Docker Hub", status: "ok", count: 1, total: 1, has_more: false, error: null, elapsed_ms: 12 }], has_more: false });
     }
     if (path === "/api/images/tags" && method === "GET") return json({ reference: url.searchParams.get("reference") || "", registry: "docker.io", repository: "library/nginx", source: { id: "docker.io", name: "Docker Hub 官方", kind: "upstream", upstream: "dockerhub", registry: "docker.io", image: "docker.io/library/nginx" }, tags: ["latest"], truncated: false });
+    if (path === "/api/images/availability" && method === "GET") return json({ reference: url.searchParams.get("reference") || "", tag: url.searchParams.get("tag") || "", results: [] });
     if (path === "/api/images/bundle-platforms" && method === "GET") return json({ image: url.searchParams.get("image") || "", platforms: ["linux/amd64", "linux/arm64"] });
     if (path === "/api/models/public%3AQwen3-Demo" || path === "/api/models/public:Qwen3-Demo") {
       if (method === "GET") return json({ ...MODEL, bound: state.bound, manifest: state.bound ? MANIFEST : null, last_check: state.verifyFinished ? CONSISTENT : null, status: state.bound ? (state.verifyFinished ? "consistent" : "verifying") : "unbound", files: [{ path: "config.json", size: 900, kind: "json" }, { path: "tokenizer.json", size: 125_000, kind: "json" }, { path: "model.safetensors", size: 2_500_000_000, kind: "weights" }], files_truncated: false });
@@ -416,5 +417,63 @@ test.describe("MirrorX artifact console", () => {
     await page.getByRole("tab", { name: /模型库/ }).first().click();
     await expect(page).toHaveURL(/#\/models\/library$/);
     await expect(page.getByRole("tab", { name: /本地模型库/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("selecting a tag automatically probes sources and then architectures", async ({ page }) => {
+    const state = await mockApi(page);
+    const availabilityTags = [];
+    await page.route(/\/api\/images\/tags\?/, (route) => route.fulfill({
+      status: 200,
+      json: {
+        reference: "docker.io/library/nginx",
+        registry: "docker.io",
+        repository: "library/nginx",
+        source: { id: "docker.io", name: "Docker Hub 官方", kind: "upstream", upstream: "dockerhub", registry: "docker.io", image: "docker.io/library/nginx" },
+        tags: ["latest", "v1.0"],
+        truncated: false,
+      },
+    }));
+    await page.route(/\/api\/images\/availability\?/, (route) => {
+      const requestUrl = new URL(route.request().url());
+      const requestedTag = requestUrl.searchParams.get("tag") || "latest";
+      availabilityTags.push(requestedTag);
+      return route.fulfill({
+        status: 200,
+        json: {
+          reference: requestUrl.searchParams.get("reference") || "",
+          tag: requestedTag,
+          results: [{
+            id: "docker-1ms",
+            name: "1ms 镜像加速",
+            kind: "mirror",
+            registry: "docker.1ms.run",
+            upstream: "dockerhub",
+            available: true,
+            status: "available",
+            image: `docker.1ms.run/library/nginx:${requestedTag}`,
+            latency_ms: 80,
+            digest: "sha256:mirror",
+            error: null,
+            auto_select: true,
+          }],
+        },
+      });
+    });
+
+    await page.goto("/#/images");
+    await page.getByPlaceholder("搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…").fill("nginx");
+    const result = page.locator('[data-image-ref="docker.io/library/nginx"]');
+    await expect(result).toBeVisible();
+    await result.click();
+
+    await expect.poll(() => availabilityTags.includes("latest")).toBe(true);
+    await expect(page.locator('[data-availability-id="docker-1ms"]')).toContainText("已选用");
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.1ms.run/library/nginx:latest");
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundle-platforms" && req.search.includes("image=docker.1ms.run%2Flibrary%2Fnginx%3Alatest"))).toBe(true);
+
+    await page.getByRole("option", { name: "v1.0", exact: true }).click();
+    await expect.poll(() => availabilityTags.includes("v1.0")).toBe(true);
+    await expect(page.getByTestId("image-search-result-ref")).toHaveText("docker.1ms.run/library/nginx:v1.0");
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/bundle-platforms" && req.search.includes("image=docker.1ms.run%2Flibrary%2Fnginx%3Av1.0"))).toBe(true);
   });
 });
