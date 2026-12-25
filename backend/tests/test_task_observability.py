@@ -18,7 +18,6 @@ from app.execution import OperationContext
 from app.features.images import bundle_operations as image_ops
 from app.features.images import bundle_service as image_service
 from app.features.images.bundle_schemas import ImageExportRequest
-from app.features.models.orm import ImageBundle
 from app.models import SyncLog, SyncTask
 
 
@@ -297,16 +296,14 @@ async def test_bundle_export_reports_stage_progress_and_logs_through_execution(
     assert final["log_status"] == "success" and final["log_error"] == ""
 
     # Bundle/sidecar remain intact, and sidecar timestamps are timezone-aware.
-    bundle = db_session.query(ImageBundle).filter(
-        ImageBundle.bundle_name == created["bundle_name"]
-    ).one()
-    db_session.refresh(bundle)
-    assert bundle.state == "exported"
-    sidecar = json.loads(Path(bundle.sidecar_path).read_text(encoding="utf-8"))
+    listing = image_service.list_bundles(db_session)
+    bundle = next(item for item in listing["items"] if item["bundle_name"] == created["bundle_name"])
+    assert bundle["state"] == "exported"
+    sidecar = json.loads(Path(bundle["sidecar_path"]).read_text(encoding="utf-8"))
     assert sidecar["created_at"].endswith("+00:00")
     assert sidecar["platforms"] == ["linux/amd64"]
     assert sidecar["tar_sha256"] == final["result"]["tar_sha256"]
-    assert Path(bundle.export_path).is_file()
+    assert Path(bundle["export_path"]).is_file()
 
     # The task API returns the final stage progress, result and log output.
     api_task = client.get(f"/api/tasks/{task_id}").json()
@@ -356,11 +353,8 @@ async def test_bundle_export_failure_keeps_stage_progress_and_writes_failure_log
     assert "fake skopeo: retrying blob" in final["log_output"]
     assert "离线镜像包导出失败：registry unreachable" in final["log_output"]
 
-    bundle = db_session.query(ImageBundle).filter(
-        ImageBundle.bundle_name == created["bundle_name"]
-    ).one()
-    db_session.refresh(bundle)
-    assert bundle.state == "failed" and "registry unreachable" in (bundle.error or "")
+    assert all(item["bundle_name"] != created["bundle_name"] for item in image_service.list_bundles(db_session)["items"])
+    assert not (Path(image_service.store_root()) / "images" / created["bundle_name"]).exists()
 
 
 @pytest.mark.asyncio
@@ -427,11 +421,8 @@ async def test_bundle_export_cancel_during_pull_cancels_copy_and_heartbeat(
     await asyncio.sleep(0.1)
     assert _snapshot(task_id)["log_output"] == lines_after_cancel
 
-    bundle = db_session.query(ImageBundle).filter(
-        ImageBundle.bundle_name == created["bundle_name"]
-    ).one()
-    db_session.refresh(bundle)
-    assert bundle.state == "failed" and bundle.error == "cancelled"
+    assert all(item["bundle_name"] != created["bundle_name"] for item in image_service.list_bundles(db_session)["items"])
+    assert not (Path(image_service.store_root()) / "images" / created["bundle_name"]).exists()
 
     api_task = client.get(f"/api/tasks/{task_id}").json()
     assert api_task["last_status"] == "cancelled" and api_task["phase"] == "cancelled"

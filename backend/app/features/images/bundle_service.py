@@ -13,9 +13,10 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.features.images import bundle_index
 from app.features.images.bundle_schemas import ImageExportRequest, clean_platform
 from app.features.images.registry_catalog import _is_local_registry, discover_registry, is_excluded_repository
-from app.features.models.orm import ImageBundle, RegistryImage
+from app.features.models.orm import RegistryImage
 from app.features.sync.discovery import DiscoveryError, list_tags
 from app.features.tasks.models import SyncTask
 from app.features.tasks.schemas import TaskResponse
@@ -103,9 +104,6 @@ def _known_refs(db: Session) -> list[str]:
         for value in (task.source_image, task.target_image):
             if value and "/" in value and not value.startswith("/") and value not in refs:
                 refs.append(value)
-    for bundle in db.query(ImageBundle).all():
-        if bundle.source_ref and bundle.source_ref not in refs:
-            refs.append(bundle.source_ref)
     return refs
 
 
@@ -117,54 +115,112 @@ def bundles_available() -> bool:
         return False
 
 
-def bundle_to_dict(row: ImageBundle) -> dict[str, Any]:
-    def _json(value: Any, default: Any) -> Any:
-        try:
-            parsed = json.loads(value) if value else default
-            return parsed if isinstance(parsed, type(default)) else default
-        except (TypeError, ValueError):
-            return default
+def _find_export_task_id(db: Session, bundle_name: str) -> int | None:
+    task = (
+        db.query(SyncTask)
+        .filter(
+            SyncTask.kind == "image_bundle_export",
+            SyncTask.target_image == f"{bundle_name}.tar",
+        )
+        .order_by(SyncTask.id.desc())
+        .first()
+    )
+    return task.id if task is not None else None
 
-    return {
-        "id": row.id,
-        "bundle_name": row.bundle_name,
-        "source_ref": row.source_ref,
-        "manifest_digest": row.manifest_digest,
-        "platforms": _json(row.platforms_json, []),
-        "size_bytes": int(row.size_bytes or 0),
-        "state": row.state,
-        "oci_path": row.oci_path,
-        "export_path": row.export_path,
-        "sidecar_path": row.sidecar_path,
-        "tar_sha256": row.tar_sha256,
-        "blobs": int(row.blobs or 0),
-        "task_id": row.task_id,
-        "error": row.error,
-        "created_at": _iso_utc(row.created_at),
-        "finished_at": _iso_utc(row.finished_at),
-    }
+
+def _export_task_exists(db: Session, task_id: int) -> bool:
+    return (
+        db.query(SyncTask.id)
+        .filter(SyncTask.id == task_id, SyncTask.kind == "image_bundle_export")
+        .first()
+        is not None
+    )
+
+
+def _load_entries(db: Session, root: Path) -> list[dict[str, Any]]:
+    return bundle_index.load_entries(
+        root,
+        find_task_id=lambda name: _find_export_task_id(db, name),
+        task_exists=lambda task_id: _export_task_exists(db, task_id),
+    )
+
+
+def bundle_to_dict(entry: dict[str, Any], root: Path) -> dict[str, Any]:
+    data = dict(entry)
+    data["platforms"] = list(entry.get("platforms") or [])
+    for key in ("oci_path", "export_path", "sidecar_path"):
+        relative = entry.get(key)
+        data[key] = str((root / relative).resolve()) if relative else None
+    return data
 
 
 def list_bundles(db: Session, q: str = "") -> dict[str, Any]:
+    try:
+        root = store_root()
+    except ImageError:
+        return {"items": [], "total": 0, "store_enabled": False, "store_path": ""}
+    try:
+        entries = _load_entries(db, root)
+    except OSError:
+        logger.warning("无法读取离线镜像包目录：%s", root, exc_info=True)
+        entries = []
     needle = (q or "").strip().lower()
-    rows = db.query(ImageBundle).order_by(ImageBundle.created_at.desc()).all()
+    entries = sorted(
+        entries,
+        key=lambda item: (item.get("created_at") or "", item.get("id") or 0),
+        reverse=True,
+    )
     items = []
-    for row in rows:
-        if needle and needle not in " ".join([row.bundle_name or "", row.source_ref or "", row.manifest_digest or ""]).lower():
+    for entry in entries:
+        data = bundle_to_dict(entry, root)
+        if needle and needle not in " ".join([
+            data.get("bundle_name") or "",
+            data.get("source_ref") or "",
+            data.get("manifest_digest") or "",
+        ]).lower():
             continue
-        items.append(bundle_to_dict(row))
-    return {"items": items, "total": len(items), "store_enabled": bundles_available(), "store_path": str(store_root()) if bundles_available() else ""}
+        items.append(data)
+    return {
+        "items": items,
+        "total": len(items),
+        "store_enabled": True,
+        "store_path": str(root),
+    }
 
 
 def get_bundle(db: Session, bundle_id: int) -> dict[str, Any] | None:
-    row = db.get(ImageBundle, bundle_id)
-    return bundle_to_dict(row) if row else None
+    try:
+        root = store_root()
+    except ImageError:
+        return None
+    try:
+        entries = _load_entries(db, root)
+    except OSError:
+        return None
+    entry = next((item for item in entries if item.get("id") == bundle_id), None)
+    return bundle_to_dict(entry, root) if entry is not None else None
 
 
-def _unique_bundle_name(db: Session, base: str) -> str:
+def _unique_bundle_name(db: Session, root: Path, base: str) -> str:
+    try:
+        entries = _load_entries(db, root)
+    except OSError:
+        entries = []
+    used = {item["bundle_name"] for item in entries}
+    # Reserve names of in-flight export tasks so concurrent exports cannot collide.
+    for task in db.query(SyncTask).filter(SyncTask.kind == "image_bundle_export").all():
+        if task.last_status in {"queued", "running"} or task.status == "active":
+            used.add(Path(task.target_image or "").stem)
+    images_root = root / "images"
+    if images_root.is_dir():
+        used.update(child.name for child in images_root.iterdir() if child.is_dir())
+    exports_root = root / "exports"
+    if exports_root.is_dir():
+        used.update(path.stem for path in exports_root.glob("*.tar"))
+        used.update(path.stem for path in exports_root.glob("*.json"))
     candidate = base
     index = 2
-    while db.query(ImageBundle).filter(ImageBundle.bundle_name == candidate).first() is not None:
+    while candidate in used:
         candidate = f"{base[:75]}-{index}"
         index += 1
     return candidate
@@ -186,7 +242,7 @@ def create_export_task(db: Session, payload: ImageExportRequest) -> dict[str, An
         raise ImageError(f"无法创建离线镜像包存储目录：{exc}", 503) from exc
     registry, repository, tag = split_image_ref(payload.source_image)
     base = payload.bundle_name or safe_bundle_name(f"{repository.split('/')[-1]}-{tag}")
-    bundle_name = _unique_bundle_name(db, base)
+    bundle_name = _unique_bundle_name(db, root, base)
     spec = {
         "source_image": payload.source_image,
         "bundle_name": bundle_name,
@@ -207,44 +263,88 @@ def create_export_task(db: Session, payload: ImageExportRequest) -> dict[str, An
         phase="queued",
     )
     db.add(task)
-    db.flush()
-    bundle = ImageBundle(bundle_name=bundle_name, source_ref=payload.source_image, state="exporting", task_id=task.id)
-    db.add(bundle)
     db.commit()
     db.refresh(task)
     return {"task": TaskResponse.model_validate(task).model_dump(), "bundle_name": bundle_name}
 
 
+def register_exported_bundle(
+    db: Session,
+    root: Path,
+    *,
+    bundle_name: str,
+    source_ref: str,
+    manifest_digest: str | None,
+    platforms: list[str],
+    size_bytes: int,
+    blobs: int,
+    tar_sha256: str | None,
+    task_id: int | None,
+    created_at: str | None,
+    finished_at: str | None,
+) -> dict[str, Any]:
+    entry = bundle_index.upsert_entry(
+        root,
+        {
+            "bundle_name": bundle_name,
+            "source_ref": source_ref,
+            "manifest_digest": manifest_digest,
+            "platforms": platforms,
+            "size_bytes": size_bytes,
+            "blobs": blobs,
+            "state": "exported",
+            "tar_sha256": tar_sha256,
+            "task_id": task_id,
+            "error": None,
+            "created_at": created_at,
+            "finished_at": finished_at,
+        },
+        find_task_id=lambda name: _find_export_task_id(db, name),
+        task_exists=lambda id: _export_task_exists(db, id),
+    )
+    return bundle_to_dict(entry, root)
+
+
 def delete_bundle(db: Session, bundle_id: int) -> None:
-    row = db.get(ImageBundle, bundle_id)
-    if row is None:
-        raise ImageError("离线镜像包不存在。", 404)
-    if row.state == "exporting":
-        raise ImageError("离线镜像包仍在导出中，不能删除。", 409)
     try:
         root = store_root().resolve()
-    except ImageError:
-        root = None
-    allowed_bases = (root / "images", root / "exports") if root is not None else ()
-    for candidate in [row.oci_path, row.export_path, row.sidecar_path]:
-        if not candidate or root is None:
-            continue
-        path = Path(candidate).resolve()
-        # Only managed bundle roots/files below images/ or exports/ may be
-        # removed. Never allow a poisoned row to delete the store root,
-        # the images/ directory itself, or unrelated sibling content.
-        if not any(path != base and path.is_relative_to(base) for base in allowed_bases):
-            logger.warning("Refusing to delete path outside managed bundle directories: %s", path)
+    except ImageError as exc:
+        raise ImageError("离线镜像包不存在。", 404) from exc
+    try:
+        entries = _load_entries(db, root)
+    except OSError as exc:
+        raise ImageError(f"读取离线镜像包目录失败：{exc}", 500) from exc
+    entry = next((item for item in entries if item.get("id") == bundle_id), None)
+    if entry is None:
+        raise ImageError("离线镜像包不存在。", 404)
+    name = entry["bundle_name"]
+    images_dir = (root / "images").resolve()
+    exports_dir = (root / "exports").resolve()
+    targets = [
+        (images_dir, images_dir / name),
+        (exports_dir, exports_dir / f"{name}.tar"),
+        (exports_dir, exports_dir / f"{name}.json"),
+    ]
+    for base, target in targets:
+        raw_target = (root / target.relative_to(root)) if target.is_absolute() else target
+        resolved = raw_target.resolve(strict=False)
+        # Only canonical bundle files directly below images/ or exports/ may be
+        # removed. Anything else (including poisoned metadata) is refused.
+        if resolved == base or resolved.parent != base or not resolved.is_relative_to(root):
+            logger.warning("Refusing to delete path outside managed bundle directories: %s", resolved)
             continue
         try:
-            if path.is_dir():
-                shutil.rmtree(path)
-            elif path.exists():
-                path.unlink()
+            if resolved.is_dir():
+                shutil.rmtree(resolved)
+            elif resolved.exists():
+                resolved.unlink()
         except OSError as exc:
             raise ImageError(f"删除离线包文件失败：{exc}", 500) from exc
-    db.delete(row)
-    db.commit()
+    remaining = [item for item in entries if item.get("id") != bundle_id]
+    try:
+        bundle_index.write_entries(root, remaining)
+    except OSError as exc:
+        raise ImageError(f"更新离线镜像包隐藏索引失败：{exc}", 500) from exc
 
 
 # ---------- Registry browser (known references + live Registry v2 catalog cache) ----------

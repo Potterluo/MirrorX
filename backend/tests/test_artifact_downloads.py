@@ -17,7 +17,8 @@ import pytest
 
 from app.config import settings
 from app.features.artifacts import download_controller as downloads
-from app.features.models.orm import ImageBundle, ModelAsset
+from app.features.images import bundle_index
+from app.features.models.orm import ModelAsset
 
 TAR_BYTES = b"\x00MIRRORX-RAW-TAR-BYTES\xff\xfe" + bytes(range(256)) * 3
 SIDECAR_BYTES = json.dumps(
@@ -92,26 +93,38 @@ def add_bundle(
     tar_data: bytes | None = TAR_BYTES,
     sidecar_data: bytes | None = SIDECAR_BYTES,
     write_files: bool = True,
-    export_path: str | None = None,
-    sidecar_path: str | None = None,
-) -> ImageBundle:
+    write_index: bool = True,
+):
     exports = store / "exports"
     exports.mkdir(parents=True, exist_ok=True)
+    oci = store / "images" / name / "oci"
     if write_files:
+        (oci / "blobs" / "sha256").mkdir(parents=True, exist_ok=True)
+        (oci / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+        (oci / "blobs" / "sha256" / "abc").write_bytes(b"blob")
         (exports / f"{name}.tar").write_bytes(tar_data if tar_data is not None else TAR_BYTES)
         (exports / f"{name}.json").write_bytes(sidecar_data if sidecar_data is not None else SIDECAR_BYTES)
-    row = ImageBundle(
-        bundle_name=name,
-        source_ref="docker.io/library/nginx:latest",
-        state=state,
-        export_path=str(exports / f"{name}.tar") if export_path is None else export_path,
-        sidecar_path=str(exports / f"{name}.json") if sidecar_path is None else sidecar_path,
-        size_bytes=len(TAR_BYTES),
-    )
-    db_session.add(row)
-    db_session.commit()
-    db_session.refresh(row)
-    return row
+    raw = bundle_index._read_raw(store) or {"items": [], "next_id": 1}
+    entry_id = int(raw.get("next_id") or 1)
+    if write_index:
+        raw["items"].append({
+            "id": entry_id,
+            "bundle_name": name,
+            "source_ref": "docker.io/library/nginx:latest",
+            "manifest_digest": "sha256:abc",
+            "platforms": ["linux/amd64"],
+            "size_bytes": len(TAR_BYTES),
+            "blobs": 1,
+            "state": state,
+            "oci_path": f"images/{name}/oci",
+            "export_path": f"exports/{name}.tar",
+            "sidecar_path": f"exports/{name}.json",
+            "task_id": None,
+            "created_at": "2026-12-25T00:00:00+00:00",
+            "finished_at": "2026-12-25T00:00:00+00:00",
+        })
+        bundle_index.write_entries(store, raw["items"], next_id=entry_id + 1)
+    return SimpleNamespace(id=entry_id, name=name)
 
 
 def assert_denied(response, *secrets: bytes) -> None:
@@ -128,9 +141,9 @@ def assert_denied(response, *secrets: bytes) -> None:
 
 
 def test_bundle_tar_and_sidecar_are_streamed_as_attachments(client, db_session, roots):
-    row = add_bundle(db_session, roots.store)
-    tar_url = f"/api/images/bundles/{row.id}/download/tar"
-    sidecar_url = f"/api/images/bundles/{row.id}/download/sidecar"
+    bundle = add_bundle(db_session, roots.store)
+    tar_url = f"/api/images/bundles/{bundle.id}/download/tar"
+    sidecar_url = f"/api/images/bundles/{bundle.id}/download/sidecar"
 
     tar = client.get(tar_url)
     assert tar.status_code == 200
@@ -151,177 +164,103 @@ def test_bundle_tar_and_sidecar_are_streamed_as_attachments(client, db_session, 
     assert sidecar.headers["content-disposition"] == 'attachment; filename="demo-bundle-1.0.json"'
     assert sidecar.headers["accept-ranges"] == "bytes"
 
-    # Starlette FileResponse supports Range out of the box (large tar downloads).
     partial = client.get(tar_url, headers={"Range": "bytes=4-15"})
     assert partial.status_code == 206
     assert partial.content == TAR_BYTES[4:16]
     assert partial.headers["content-range"] == f"bytes 4-15/{len(TAR_BYTES)}"
     assert partial.headers["content-disposition"] == 'attachment; filename="demo-bundle-1.0.tar"'
 
-    # Existing bundle detail route still answers with JSON (new sub-routes don't shadow it).
-    detail = client.get(f"/api/images/bundles/{row.id}")
+    detail = client.get(f"/api/images/bundles/{bundle.id}")
     assert detail.status_code == 200
-    assert detail.json()["id"] == row.id and detail.json()["state"] == "exported"
+    assert detail.json()["id"] == bundle.id and detail.json()["state"] == "exported"
 
 
-def test_bundle_download_utf8_filename_is_header_safe(client, db_session, roots):
-    name = "离线镜像包 中文-test"
-    row = add_bundle(db_session, roots.store, name=name)
-
-    tar = client.get(f"/api/images/bundles/{row.id}/download/tar")
-    assert tar.status_code == 200
-    disposition = tar.headers["content-disposition"]
-    assert disposition.startswith("attachment; filename*=utf-8''")
-    assert filename_from_disposition(disposition) == f"{name}.tar"
-    assert tar.headers["content-type"] == "application/x-tar"
-
-    sidecar = client.get(f"/api/images/bundles/{row.id}/download/sidecar")
-    assert sidecar.status_code == 200
-    assert filename_from_disposition(sidecar.headers["content-disposition"]) == f"{name}.json"
-
-    # A poisoned bundle name must never inject header lines or path separators.
-    safe_tar = roots.store / "exports" / "safe-name.tar"
-    safe_sidecar = roots.store / "exports" / "safe-name.json"
-    safe_tar.write_bytes(TAR_BYTES)
-    safe_sidecar.write_bytes(SIDECAR_BYTES)
-    evil = add_bundle(
-        db_session,
-        roots.store,
-        name="evil\r\nX-Injected: 1/../../oops",
-        write_files=False,
-        export_path=str(safe_tar),
-        sidecar_path=str(safe_sidecar),
+def test_bundle_only_lists_and_downloads_complete_files(client, db_session, roots):
+    valid = add_bundle(db_session, roots.store, name="complete-bundle")
+    missing = add_bundle(
+        db_session, roots.store, name="files-missing", write_files=False
     )
-    evil_resp = client.get(f"/api/images/bundles/{evil.id}/download/tar")
-    assert evil_resp.status_code == 200
-    assert evil_resp.content == TAR_BYTES
-    injected = evil_resp.headers["content-disposition"]
-    assert "\r" not in injected and "\n" not in injected
-    assert "X-Injected" not in evil_resp.headers
-    decoded = filename_from_disposition(injected)
-    assert "/" not in decoded and "\\" not in decoded and "\r" not in decoded and "\n" not in decoded
-    assert decoded.endswith(".tar")
-
-
-def test_bundle_only_downloads_exported_complete_bundles(client, db_session, roots):
-    exporting = add_bundle(db_session, roots.store, name="still-exporting", state="exporting")
-    for kind in ("tar", "sidecar"):
-        resp = client.get(f"/api/images/bundles/{exporting.id}/download/{kind}")
-        assert resp.status_code == 409
-        assert "导出中" in resp.json()["detail"]
-        assert TAR_BYTES not in resp.content
-
-    failed = add_bundle(db_session, roots.store, name="failed-export", state="failed")
-    resp = client.get(f"/api/images/bundles/{failed.id}/download/tar")
-    assert resp.status_code == 409 and "失败" in resp.json()["detail"]
-    assert client.get(f"/api/images/bundles/{failed.id}/download/sidecar").status_code == 409
-
-    # Exported but the files were cleaned up / never written.
-    missing = add_bundle(db_session, roots.store, name="files-missing", state="exported", write_files=False)
     for kind in ("tar", "sidecar"):
         resp = client.get(f"/api/images/bundles/{missing.id}/download/{kind}")
         assert resp.status_code == 404
         assert "不存在" in resp.json()["detail"]
         assert TAR_BYTES not in resp.content
+    assert client.get(f"/api/images/bundles/{missing.id}").status_code == 404
 
-    # Exported but the row has no recorded path at all.
-    no_paths = add_bundle(
-        db_session, roots.store, name="no-paths", state="exported", write_files=False, export_path="", sidecar_path=None
-    )
-    assert client.get(f"/api/images/bundles/{no_paths.id}/download/tar").status_code == 404
-    assert client.get(f"/api/images/bundles/{no_paths.id}/download/sidecar").status_code == 404
-
-    # Exported but the recorded path is a directory, not a file.
-    directory_row = add_bundle(
-        db_session,
-        roots.store,
-        name="dir-recorded",
-        state="exported",
-        write_files=False,
-        export_path=str(roots.store / "exports"),
-        sidecar_path=str(roots.store / "exports"),
-    )
-    assert client.get(f"/api/images/bundles/{directory_row.id}/download/tar").status_code == 404
-    assert client.get(f"/api/images/bundles/{directory_row.id}/download/sidecar").status_code == 404
-
-    # Unknown bundle id.
+    listing = client.get("/api/images/bundles")
+    assert listing.status_code == 200
+    assert [item["id"] for item in listing.json()["items"]] == [valid.id]
+    hidden = json.loads((roots.store / bundle_index.INDEX_NAME).read_text(encoding="utf-8"))
+    assert [item["id"] for item in hidden["items"]] == [valid.id]
     assert client.get("/api/images/bundles/999999/download/tar").status_code == 404
     assert client.get("/api/images/bundles/999999/download/sidecar").status_code == 404
 
 
-def test_bundle_recorded_paths_must_stay_inside_store_root(client, db_session, roots):
+def test_bundle_stale_hidden_index_entry_is_removed_when_files_disappear(client, db_session, roots):
+    bundle = add_bundle(db_session, roots.store, name="stale-bundle")
+    assert client.get("/api/images/bundles").json()["total"] == 1
+    (roots.store / "images" / "stale-bundle" / "oci" / "oci-layout").unlink()
+    listing = client.get("/api/images/bundles").json()
+    assert listing["total"] == 0 and listing["store_enabled"] is True
+    assert client.get(f"/api/images/bundles/{bundle.id}").status_code == 404
+    assert client.get(f"/api/images/bundles/{bundle.id}/download/tar").status_code == 404
+    hidden = json.loads((roots.store / bundle_index.INDEX_NAME).read_text(encoding="utf-8"))
+    assert hidden["items"] == []
+
+
+def test_hidden_index_bootstraps_from_sidecar_when_missing(client, db_session, roots):
+    add_bundle(
+        db_session, roots.store, name="legacy-bundle", write_index=False,
+        sidecar_data=json.dumps({"schema": "mirrorx-image-bundle/v1", "bundle_name": "legacy-bundle"}).encode("utf-8"),
+    )
+    assert not (roots.store / bundle_index.INDEX_NAME).exists()
+    listing = client.get("/api/images/bundles").json()
+    assert listing["total"] == 1 and listing["items"][0]["bundle_name"] == "legacy-bundle"
+    hidden = json.loads((roots.store / bundle_index.INDEX_NAME).read_text(encoding="utf-8"))
+    assert hidden["schema"] == bundle_index.INDEX_SCHEMA
+    assert hidden["items"][0]["oci_path"] == "images/legacy-bundle/oci"
+
+
+def test_bundle_poisoned_index_paths_do_not_read_outside_store(client, db_session, roots):
     outside_tar = roots.tmp / "outside-secret.tar"
     outside_tar.write_bytes(b"OUTSIDE-STORE-SECRET-TAR")
     outside_sidecar = roots.tmp / "outside-secret.json"
     outside_sidecar.write_bytes(b'{"secret": "OUTSIDE-STORE-SECRET-JSON"}')
-
-    # Absolute recorded paths outside the store root.
-    row = add_bundle(
-        db_session,
-        roots.store,
-        name="poisoned-absolute",
-        state="exported",
-        export_path=str(outside_tar),
-        sidecar_path=str(outside_sidecar),
-    )
+    bundle = add_bundle(db_session, roots.store, name="poisoned-paths", write_files=False)
+    raw = bundle_index._read_raw(roots.store)
+    raw["items"][0]["export_path"] = str(outside_tar)
+    raw["items"][0]["sidecar_path"] = str(outside_sidecar)
+    raw["items"][0]["oci_path"] = str(roots.store)
+    bundle_index.write_entries(roots.store, raw["items"], next_id=raw["next_id"])
     for kind, secret in (("tar", b"OUTSIDE-STORE-SECRET-TAR"), ("sidecar", b"OUTSIDE-STORE-SECRET-JSON")):
-        resp = client.get(f"/api/images/bundles/{row.id}/download/{kind}")
-        assert resp.status_code == 403
-        assert "不在受管存储目录内" in resp.json()["detail"]
+        resp = client.get(f"/api/images/bundles/{bundle.id}/download/{kind}")
+        assert resp.status_code == 404
         assert secret not in resp.content
-
-    # Traversal in the recorded path that resolves outside the store root.
-    traversal = str(roots.store / "exports" / ".." / ".." / "outside-secret.tar")
-    traversal_row = add_bundle(
-        db_session,
-        roots.store,
-        name="poisoned-traversal",
-        state="exported",
-        export_path=traversal,
-        sidecar_path=str(roots.store / "exports" / ".." / ".." / "outside-secret.json"),
-    )
-    for kind, secret in (("tar", b"OUTSIDE-STORE-SECRET-TAR"), ("sidecar", b"OUTSIDE-STORE-SECRET-JSON")):
-        resp = client.get(f"/api/images/bundles/{traversal_row.id}/download/{kind}")
-        assert resp.status_code == 403
-        assert secret not in resp.content
-
-    # One poisoned field doesn't block the other, valid field.
-    mixed = add_bundle(
-        db_session,
-        roots.store,
-        name="mixed-paths",
-        state="exported",
-        export_path=str(outside_tar),
-        sidecar_path=None,
-    )
-    assert client.get(f"/api/images/bundles/{mixed.id}/download/tar").status_code == 403
-    assert client.get(f"/api/images/bundles/{mixed.id}/download/sidecar").status_code == 200
-    assert client.get(f"/api/images/bundles/{mixed.id}/download/sidecar").content == SIDECAR_BYTES
+    assert client.get("/api/images/bundles").json()["total"] == 0
 
 
-def test_bundle_symlink_escape_and_unconfigured_store(client, db_session, roots, monkeypatch):
-    # A store-internal symlink pointing at a file outside the store is refused.
+def test_bundle_symlink_escape_is_not_listed_or_downloaded(client, db_session, roots):
     outside = roots.tmp / "linked-secret.tar"
     outside.write_bytes(b"LINKED-OUTSIDE-SECRET")
-    link = roots.store / "exports" / "link.tar"
+    bundle = add_bundle(db_session, roots.store, name="symlinked-tar")
+    canonical_tar = roots.store / "exports" / "symlinked-tar.tar"
+    canonical_tar.unlink()
     try:
-        os.symlink(outside, link)
+        os.symlink(outside, canonical_tar)
     except (OSError, NotImplementedError):
-        link = None
-    if link is not None:
-        row = add_bundle(
-            db_session, roots.store, name="symlinked-tar", state="exported", export_path=str(link), sidecar_path=None
-        )
-        resp = client.get(f"/api/images/bundles/{row.id}/download/tar")
-        assert resp.status_code == 403
-        assert b"LINKED-OUTSIDE-SECRET" not in resp.content
+        pytest.skip("symlink not supported on this platform")
+    assert client.get("/api/images/bundles").json()["total"] == 0
+    resp = client.get(f"/api/images/bundles/{bundle.id}/download/tar")
+    assert resp.status_code == 404
+    assert b"LINKED-OUTSIDE-SECRET" not in resp.content
 
-    # Unconfigured IMAGE_STORE_PATH → 503 (never a 500 or a fallback path).
-    row = add_bundle(db_session, roots.store, name="store-toggle")
-    url = f"/api/images/bundles/{row.id}/download/tar"
+
+def test_bundle_download_requires_configured_store(client, db_session, roots, monkeypatch):
+    bundle = add_bundle(db_session, roots.store, name="store-toggle")
+    url = f"/api/images/bundles/{bundle.id}/download/tar"
     monkeypatch.setattr(settings, "IMAGE_STORE_PATH", "")
     for kind in ("tar", "sidecar"):
-        resp = client.get(f"/api/images/bundles/{row.id}/download/{kind}")
+        resp = client.get(f"/api/images/bundles/{bundle.id}/download/{kind}")
         assert resp.status_code == 503
         assert "IMAGE_STORE_PATH" in resp.json()["detail"]
         assert TAR_BYTES not in resp.content

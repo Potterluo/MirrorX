@@ -13,7 +13,6 @@ from app.execution import OperationContext
 from app.features.images import bundle_controller, bundle_operations as image_ops
 from app.features.images import bundle_service as image_service
 from app.features.images.bundle_schemas import ImageExportRequest
-from app.features.models.orm import ImageBundle
 from app.models import SyncTask
 
 
@@ -196,11 +195,13 @@ async def test_export_handler_uses_selected_platform_for_copy_result_and_sidecar
     assert result["result"]["manifest_digest"] == "sha256:" + hashlib.sha256(raw).hexdigest()
     assert result["result"]["tar_sha256"].startswith("sha256:")
 
-    bundle = db_session.query(ImageBundle).filter(ImageBundle.bundle_name == created["bundle_name"]).one()
-    db_session.refresh(bundle)
-    assert bundle.state == "exported"
-    assert json.loads(bundle.platforms_json) == ["linux/arm64"]
-    sidecar = json.loads(Path(bundle.sidecar_path).read_text(encoding="utf-8"))
+    listing = image_service.list_bundles(db_session)
+    assert listing["total"] == 1
+    bundle = listing["items"][0]
+    assert bundle["bundle_name"] == created["bundle_name"]
+    assert bundle["state"] == "exported"
+    assert bundle["platforms"] == ["linux/arm64"]
+    sidecar = json.loads(Path(bundle["sidecar_path"]).read_text(encoding="utf-8"))
     assert sidecar["platforms"] == ["linux/arm64"]
     assert sidecar["manifest_digest"] == result["result"]["manifest_digest"]
     assert sidecar["tar_sha256"] == result["result"]["tar_sha256"]

@@ -15,7 +15,7 @@ import pytest
 from app.config import settings
 from app.features.images import bundle_service, registry_catalog
 from app.features.images.registry_catalog import CatalogDiscovery
-from app.features.models.orm import ImageBundle, RegistryImage
+from app.features.models.orm import RegistryImage
 from app.features.sync.discovery import DiscoveryError
 from app.features.tasks.models import SyncTask
 
@@ -36,13 +36,6 @@ def _task(db, source="quay.io/org/demo:v1", target="harbor.local/demo:v1", kind=
     db.add(t)
     db.commit()
     return t
-
-
-def _bundle(db, source_ref, name="bundle-1"):
-    row = ImageBundle(bundle_name=name, source_ref=source_ref, state="exported")
-    db.add(row)
-    db.commit()
-    return row
 
 
 def _fake_skopeo(monkeypatch, tags_by_repo):
@@ -899,7 +892,6 @@ def test_refresh_discovers_only_configured_and_ignores_known_refs(db_session, mo
     _base_settings(monkeypatch, tmp_path, managed="good.example.com, bad.example.com")
     monkeypatch.setattr(settings, "REGISTRY_CATALOG_INSECURE", False)
     _task(db_session, source="known.example.com/team/app:v1", target="known.example.com/team/app:v2")
-    _bundle(db_session, "known.example.com/team/bundle:1.0", name="known-bundle")
     skopeo_calls = _fake_skopeo(monkeypatch, {"known.example.com/team/app": ["v1", "v2", "v3"]})
     discovery_calls = _fake_discovery(
         monkeypatch,
@@ -1329,54 +1321,35 @@ def test_discover_harbor_uses_basic_credentials_from_auth_file(tmp_path, monkeyp
     assert authorizations and all(value == expected for value in authorizations)
 
 
-def test_bundle_to_dict_marks_naive_utc_and_keeps_aware_offsets():
-    naive = ImageBundle(
-        bundle_name="naive-bundle",
-        source_ref="quay.io/ascend/vllm-ascend:v1",
-        manifest_digest="sha256:abc",
-        platforms_json=json.dumps(["linux/amd64"]),
-        size_bytes=123,
-        state="exported",
-        blobs=2,
-        created_at=datetime(2026, 1, 2, 1, 5, 0),
-        finished_at=datetime(2026, 1, 2, 1, 6, 30),
-    )
-    data = bundle_service.bundle_to_dict(naive)
-    assert data["created_at"] == "2026-01-02T01:05:00+00:00"
-    assert data["finished_at"] == "2026-01-02T01:06:30+00:00"
-    assert datetime.fromisoformat(data["created_at"]).utcoffset() == timedelta(0)
-    assert datetime.fromisoformat(data["finished_at"]).tzinfo is not None
-
-    aware = ImageBundle(
-        bundle_name="aware-bundle",
-        source_ref="quay.io/ascend/vllm-ascend:v1",
-        state="exported",
-        created_at=datetime(2026, 1, 2, 9, 5, 0, tzinfo=timezone(timedelta(hours=8))),
-        finished_at=None,
-    )
-    aware_data = bundle_service.bundle_to_dict(aware)
-    assert aware_data["created_at"] == "2026-01-02T09:05:00+08:00"
-    assert aware_data["finished_at"] is None
-
-
-def test_bundle_timestamps_from_db_and_api_carry_utc_offset(db_session, client):
-    db_session.add(
-        ImageBundle(
-            bundle_name="local-naive-bundle",
-            source_ref="quay.io/ascend/vllm-ascend:v1",
-            state="exported",
-            created_at=datetime(2026, 1, 2, 1, 5, 0),
-            finished_at=datetime(2026, 1, 2, 1, 6, 30),
-        )
-    )
-    db_session.commit()
-    # SQLite returns naive datetimes even though they were written as UTC.
-    row = db_session.query(ImageBundle).filter(ImageBundle.bundle_name == "local-naive-bundle").one()
-    assert row.created_at.tzinfo is None
+def test_bundle_timestamps_from_hidden_index_are_normalized_to_utc(db_session, client, tmp_path, monkeypatch):
+    store = tmp_path / "image-store"
+    oci = store / "images" / "naive-bundle" / "oci"
+    (oci / "blobs" / "sha256").mkdir(parents=True)
+    (oci / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+    exports = store / "exports"
+    exports.mkdir(parents=True)
+    (exports / "naive-bundle.tar").write_bytes(b"tar")
+    (exports / "naive-bundle.json").write_text('{"schema":"mirrorx-image-bundle/v1"}', encoding="utf-8")
+    monkeypatch.setattr(settings, "IMAGE_STORE_PATH", str(store))
+    (store / ".mirrorx-image-bundles.json").write_text(json.dumps({
+        "schema": "mirrorx-image-bundles/v1",
+        "next_id": 2,
+        "items": [{
+            "id": 1,
+            "bundle_name": "naive-bundle",
+            "source_ref": "quay.io/ascend/vllm-ascend:v1",
+            "manifest_digest": "sha256:abc",
+            "platforms": ["linux/amd64"],
+            "size_bytes": 123,
+            "blobs": 2,
+            "state": "exported",
+            "created_at": "2026-01-02T01:05:00",
+            "finished_at": "2026-01-02T09:06:30+08:00",
+        }],
+    }), encoding="utf-8")
     listed = bundle_service.list_bundles(db_session)
     assert listed["items"][0]["created_at"] == "2026-01-02T01:05:00+00:00"
     assert listed["items"][0]["finished_at"] == "2026-01-02T01:06:30+00:00"
-
     response = client.get("/api/images/bundles")
     assert response.status_code == 200
     item = response.json()["items"][0]
@@ -1385,3 +1358,5 @@ def test_bundle_timestamps_from_db_and_api_carry_utc_offset(db_session, client):
     detail = client.get(f"/api/images/bundles/{item['id']}").json()
     assert detail["created_at"] == "2026-01-02T01:05:00+00:00"
     assert detail["finished_at"] == "2026-01-02T01:06:30+00:00"
+
+

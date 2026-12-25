@@ -26,7 +26,7 @@ from app.features.images import bundle_operations as image_ops
 from app.features.images import bundle_service as image_service
 from app.features.images.bundle_schemas import ImageExportRequest
 from app.features.models import integrity, operations as model_ops, service as model_service, tokens
-from app.features.models.orm import ImageBundle, ModelAsset
+from app.features.models.orm import ModelAsset
 from app.features.models.schemas import ModelDownloadRequest
 from app.features.models.worker import PREFIX
 from app.features.tasks.service import TaskService
@@ -531,28 +531,43 @@ def test_delete_bundle_only_removes_paths_inside_managed_store(db_session, artif
     _, store = artifact_root
     outside = store.parent / "outside.txt"
     outside.write_text("keep me", encoding="utf-8")
-    sidecar = store / "exports" / "sidecar.json"
-    sidecar.parent.mkdir(parents=True, exist_ok=True)
-    sidecar.write_text("{}", encoding="utf-8")
+    oci = store / "images" / "tampered" / "oci"
+    (oci / "blobs" / "sha256").mkdir(parents=True, exist_ok=True)
+    (oci / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+    (oci / "blobs" / "sha256" / "abc").write_bytes(b"blob")
+    exports = store / "exports"
+    exports.mkdir(parents=True, exist_ok=True)
+    (exports / "tampered.tar").write_bytes(b"tar")
+    sidecar = exports / "tampered.json"
+    sidecar.write_text('{"schema":"mirrorx-image-bundle/v1","bundle_name":"tampered"}', encoding="utf-8")
     (store / "images" / "keep").mkdir(parents=True, exist_ok=True)
-    row = ImageBundle(
-        bundle_name="tampered",
-        source_ref="docker.io/library/nginx:latest",
-        state="exported",
-        oci_path=str(store),               # poisoned: store root itself
-        export_path=str(outside),          # poisoned: outside the store
-        sidecar_path=str(sidecar),         # legitimate sidecar
-    )
-    db_session.add(row)
-    db_session.commit()
-    row_id = row.id
+    (store / "images" / "keep" / "file.txt").write_text("keep", encoding="utf-8")
+    from app.features.images import bundle_index
+    bundle_index.write_entries(store, [{
+        "id": 7,
+        "bundle_name": "tampered",
+        "source_ref": "docker.io/library/nginx:latest",
+        "manifest_digest": "sha256:abc",
+        "platforms": ["linux/amd64"],
+        "size_bytes": 3,
+        "blobs": 1,
+        "state": "exported",
+        "oci_path": str(store),          # poisoned: ignored; canonical path is used
+        "export_path": str(outside),     # poisoned: never deleted
+        "sidecar_path": "exports/tampered.json",
+        "created_at": "2026-12-25T00:00:00+00:00",
+        "finished_at": "2026-12-25T00:00:00+00:00",
+    }])
 
-    image_service.delete_bundle(db_session, row_id)
+    image_service.delete_bundle(db_session, 7)
 
     assert outside.exists(), "delete must not escape IMAGE_STORE_PATH"
-    assert store.exists() and (store / "images" / "keep").exists(), "delete must not remove the store root or siblings"
+    assert store.exists() and (store / "images" / "keep" / "file.txt").exists(), "delete must not remove the store root or siblings"
+    assert not (store / "images" / "tampered").exists()
+    assert not (exports / "tampered.tar").exists()
     assert not sidecar.exists()
-    assert db_session.get(ImageBundle, row_id) is None
+    hidden = json.loads((store / ".mirrorx-image-bundles.json").read_text(encoding="utf-8"))
+    assert hidden["items"] == []
 
 
 # ── migration up/down + ORM parity ─────────────────────────────────────────
@@ -619,10 +634,12 @@ def test_artifact_migration_upgrades_from_c9f_and_downgrades_cleanly(tmp_path, m
     def columns(table: str) -> set[str]:
         return {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
     assert columns("sync_tasks") == {c.name for c in Base.metadata.tables["sync_tasks"].columns}
-    for table in ("model_assets", "image_bundles", "registry_images"):
+    for table in ("model_assets", "registry_images"):
         assert columns(table) == {c.name for c in Base.metadata.tables[table].columns}, table
+    assert "image_bundles" not in {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     indexes = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-    assert {"ix_sync_tasks_kind", "ix_model_assets_id", "ix_image_bundles_id", "ix_image_bundles_state", "ix_registry_images_id"} <= indexes
+    assert {"ix_sync_tasks_kind", "ix_model_assets_id", "ix_registry_images_id"} <= indexes
+    assert not {"ix_image_bundles_id", "ix_image_bundles_state"} & indexes
     con.close()
 
     command.downgrade(cfg, "c9f4a2b1d7e8")
@@ -631,5 +648,6 @@ def test_artifact_migration_upgrades_from_c9f_and_downgrades_cleanly(tmp_path, m
     assert "spec_json" not in {row[1] for row in con.execute("PRAGMA table_info(sync_tasks)")}
     tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert not {"model_assets", "image_bundles", "registry_images"} & tables
+    assert "image_bundles" not in Base.metadata.tables
     assert con.execute("SELECT COUNT(*) FROM sync_tasks").fetchone()[0] == 2
     con.close()

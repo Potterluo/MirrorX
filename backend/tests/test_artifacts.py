@@ -15,7 +15,7 @@ from app.features.models import operations as model_ops
 from app.features.models import service as model_service
 from app.features.models import tokens
 from app.features.models.integrity import MANIFEST_NAME, read_manifest
-from app.features.models.orm import ImageBundle, ModelAsset, RegistryImage
+from app.features.models.orm import ModelAsset, RegistryImage
 from app.features.models.schemas import ModelBindRequest, ModelVerifyRequest
 from app.features.tasks.models import SyncTask
 from app.execution import OperationContext
@@ -229,14 +229,16 @@ def test_offline_image_bundle_export_writes_oci_tar_sidecar(db_session, model_ro
     assert result["success"] is True
     assert result["result"]["manifest_digest"] == "sha256:" + hashlib.sha256(raw).hexdigest()
     assert result["result"]["platforms"] == ["linux/amd64", "linux/arm64"]
-    bundle = db_session.query(ImageBundle).filter(ImageBundle.bundle_name == bundle_name).one()
-    db_session.refresh(bundle)
-    assert bundle.state == "exported"
-    assert Path(bundle.export_path).is_file() and Path(bundle.sidecar_path).is_file()
-    sidecar = json.loads(Path(bundle.sidecar_path).read_text(encoding="utf-8"))
-    assert sidecar["schema"] == "mirrorx-image-bundle/v1" and sidecar["tar_sha256"].startswith("sha256:")
     listing = image_service.list_bundles(db_session)
     assert listing["total"] == 1 and listing["items"][0]["state"] == "exported"
+    bundle = listing["items"][0]
+    assert bundle["bundle_name"] == bundle_name
+    assert Path(bundle["export_path"]).is_file() and Path(bundle["sidecar_path"]).is_file()
+    sidecar = json.loads(Path(bundle["sidecar_path"]).read_text(encoding="utf-8"))
+    assert sidecar["schema"] == "mirrorx-image-bundle/v1" and sidecar["tar_sha256"].startswith("sha256:")
+    index_data = json.loads((Path(image_service.store_root()) / ".mirrorx-image-bundles.json").read_text(encoding="utf-8"))
+    assert index_data["schema"] == "mirrorx-image-bundles/v1"
+    assert index_data["items"][0]["bundle_name"] == bundle_name
 
 
 def test_offline_bundle_export_failure_marks_bundle_failed(db_session, model_root, monkeypatch):
@@ -254,6 +256,4 @@ def test_offline_bundle_export_failure_marks_bundle_failed(db_session, model_roo
     from app import execution as app_execution
     result = asyncio.run(image_ops.run_image_bundle_export(task, FakeCtx(app_execution.SessionLocal)))
     assert result["success"] is False and "registry unreachable" in result["error"]
-    bundle = db_session.query(ImageBundle).filter(ImageBundle.bundle_name == created["bundle_name"]).one()
-    db_session.refresh(bundle)
-    assert bundle.state == "failed" and "registry unreachable" in (bundle.error or "")
+    assert image_service.list_bundles(db_session)["total"] == 0

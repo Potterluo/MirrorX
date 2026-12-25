@@ -4,6 +4,6 @@ Imports from feature module for backward compatibility.
 """
 
 from app.features.tasks.models import SyncTask, SyncLog
-from app.features.models.orm import ModelAsset, ImageBundle, RegistryImage
+from app.features.models.orm import ModelAsset, RegistryImage
 
-__all__ = ["SyncTask", "SyncLog", "ModelAsset", "ImageBundle", "RegistryImage"]
+__all__ = ["SyncTask", "SyncLog", "ModelAsset", "RegistryImage"]

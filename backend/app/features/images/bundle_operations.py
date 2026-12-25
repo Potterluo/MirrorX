@@ -16,7 +16,6 @@ from pathlib import Path
 from app.config import settings
 from app.features.images import bundle_service as image_service
 from app.features.images.bundle_schemas import BUNDLE_NAME_RE, IMAGE_NAME_RE, clean_platform
-from app.features.models.orm import ImageBundle
 
 logger = logging.getLogger(__name__)
 
@@ -301,15 +300,25 @@ def _make_tar(oci_dir: Path, export_path: Path) -> None:
             pass
 
 
-def _update_bundle(db, bundle_name: str, **fields) -> None:
-    bundle = db.query(ImageBundle).filter(ImageBundle.bundle_name == bundle_name).first()
-    if bundle is None:
-        bundle = ImageBundle(bundle_name=bundle_name, source_ref=fields.get("source_ref") or "", state="exporting")
-        db.add(bundle)
-    for key, value in fields.items():
-        if hasattr(bundle, key):
-            setattr(bundle, key, value)
-    db.commit()
+def _cleanup_partial_bundle(root: Path, bundle_name: str) -> None:
+    """Best-effort cleanup of an unfinished export; never touches valid bundles."""
+    if not BUNDLE_NAME_RE.match(bundle_name) or ".." in bundle_name:
+        return
+    try:
+        images_root = (root / "images").resolve()
+        exports_root = (root / "exports").resolve()
+        bundle_root = (images_root / bundle_name)
+        if bundle_root.exists():
+            resolved = bundle_root.resolve()
+            if resolved != images_root and resolved.parent == images_root:
+                shutil.rmtree(resolved, ignore_errors=True)
+        if exports_root.is_dir():
+            for name in (f"{bundle_name}.tar", f"{bundle_name}.json"):
+                candidate = (exports_root / name).resolve()
+                if candidate.parent == exports_root and candidate.is_file():
+                    candidate.unlink(missing_ok=True)
+    except OSError:
+        logger.debug("Failed to clean partial bundle %s", bundle_name, exc_info=True)
 
 
 async def run_image_bundle_export(task, ctx) -> dict:
@@ -329,22 +338,10 @@ async def run_image_bundle_export(task, ctx) -> dict:
         return {"success": False, "error": f"离线镜像包架构参数不合法：{exc}"}
     tls_verify = bool(spec.get("tls_verify", True))
     db = ctx.session()
-    bundle_row = None
     try:
-        bundle_row = db.query(ImageBundle).filter(ImageBundle.bundle_name == bundle_name).first()
-        if bundle_row is not None:
-            bundle_row.state = "exporting"
-            bundle_row.error = None
-            bundle_row.finished_at = None
-            bundle_row.task_id = task.id
-            db.commit()
         try:
             root = image_service.store_root()
         except image_service.ImageError as exc:
-            if bundle_row is not None:
-                bundle_row.state = "failed"
-                bundle_row.error = exc.detail
-                db.commit()
             return {"success": False, "error": exc.detail}
         images_root = root / "images"
         exports_root = root / "exports"
@@ -359,10 +356,6 @@ async def run_image_bundle_export(task, ctx) -> dict:
                 shutil.rmtree(bundle_root)
             bundle_root.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            if bundle_row is not None:
-                bundle_row.state = "failed"
-                bundle_row.error = f"清理旧镜像包目录失败：{exc}"
-                db.commit()
             return {"success": False, "error": f"清理旧镜像包目录失败：{exc}"}
 
         try:
@@ -424,7 +417,7 @@ async def run_image_bundle_export(task, ctx) -> dict:
             ctx.emit(f"[mirrorx] 离线镜像 tar 打包完成：{export_path}（{tar_size} 字节），开始计算 sha256")
             tar_sha = _sha256_file(export_path)
             ctx.update_task(phase="finalizing", progress_current=3)
-            ctx.emit(f"[mirrorx] tar sha256 计算完成：{tar_sha}，写入 sidecar 与镜像包台账")
+            ctx.emit(f"[mirrorx] tar sha256 计算完成：{tar_sha}，写入 sidecar 与隐藏索引")
             sidecar = {
                 "schema": "mirrorx-image-bundle/v1",
                 "bundle_name": bundle_name,
@@ -439,23 +432,23 @@ async def run_image_bundle_export(task, ctx) -> dict:
             }
             sidecar_path.write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
             ctx.emit(f"[mirrorx] sidecar 已写入：{sidecar_path}")
-            _update_bundle(
-                db,
-                bundle_name,
-                source_ref=source,
-                manifest_digest=digest,
-                platforms_json=json.dumps(platforms, ensure_ascii=False),
-                size_bytes=size_bytes,
-                state="exported",
-                oci_path=str(oci_dir),
-                export_path=str(export_path),
-                sidecar_path=str(sidecar_path),
-                tar_sha256=tar_sha,
-                blobs=blobs,
-                task_id=task.id,
-                error=None,
-                finished_at=_now(),
-            )
+            try:
+                image_service.register_exported_bundle(
+                    db,
+                    root,
+                    bundle_name=bundle_name,
+                    source_ref=source,
+                    manifest_digest=digest,
+                    platforms=platforms,
+                    size_bytes=size_bytes,
+                    blobs=blobs,
+                    tar_sha256=tar_sha,
+                    task_id=task.id,
+                    created_at=sidecar["created_at"],
+                    finished_at=sidecar["created_at"],
+                )
+            except Exception as exc:
+                raise RuntimeError(f"写入离线镜像包隐藏索引失败：{exc}") from exc
             ctx.update_task(progress_current=4)
             ctx.emit(f"[mirrorx] 离线镜像包导出完成：{export_path}（{size_bytes} 字节，{len(platforms)} 个平台）")
             return {
@@ -470,18 +463,12 @@ async def run_image_bundle_export(task, ctx) -> dict:
                 },
             }
         except asyncio.CancelledError:
-            try:
-                _update_bundle(db, bundle_name, state="failed", error="cancelled", finished_at=_now())
-            except Exception:
-                db.rollback()
+            _cleanup_partial_bundle(root, bundle_name)
             ctx.emit("[mirrorx] 离线镜像包导出已取消")
             raise
         except Exception as exc:
             message = str(exc)[:1200]
-            try:
-                _update_bundle(db, bundle_name, state="failed", error=message, finished_at=_now())
-            except Exception:
-                db.rollback()
+            _cleanup_partial_bundle(root, bundle_name)
             ctx.emit(f"[mirrorx] 离线镜像包导出失败：{message}")
             return {"success": False, "error": message}
     finally:

@@ -53,29 +53,6 @@ class ModelAsset(Base):
     updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
-class ImageBundle(Base):
-    """A locally exported offline image bundle (OCI layout + tar + sidecar)."""
-
-    __tablename__ = "image_bundles"
-
-    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    bundle_name = Column(String(500), nullable=False, unique=True, index=True)
-    source_ref = Column(String(1000), nullable=False)
-    manifest_digest = Column(String(200), nullable=True)
-    platforms_json = Column(Text, nullable=True, default="[]")
-    size_bytes = Column(BigInteger, nullable=False, default=0)
-    state = Column(String(20), nullable=False, default="exporting", index=True)
-    oci_path = Column(Text, nullable=True)
-    export_path = Column(Text, nullable=True)
-    sidecar_path = Column(Text, nullable=True)
-    tar_sha256 = Column(String(100), nullable=True)
-    blobs = Column(Integer, nullable=True, default=0)
-    task_id = Column(Integer, nullable=True, index=True)
-    error = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=_utcnow)
-    finished_at = Column(DateTime, nullable=True)
-
-
 class RegistryImage(Base):
     """Read-only cache of images discovered in known registries."""
 

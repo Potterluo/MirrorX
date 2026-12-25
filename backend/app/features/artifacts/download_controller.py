@@ -42,7 +42,6 @@ from app.config import settings
 from app.database import get_db
 from app.features.images import bundle_service
 from app.features.models import service as model_service
-from app.features.models.orm import ImageBundle
 
 logger = logging.getLogger(__name__)
 
@@ -95,31 +94,27 @@ def _download_response(path: Path, *, filename: str, media_type: str) -> FileRes
 # ── Offline image bundles ──────────────────────────────────────
 
 
-def _bundle_download_filename(row: ImageBundle, suffix: str) -> str:
+def _bundle_download_filename(row: dict, suffix: str) -> str:
     """Return ``<bundle_name><suffix>`` with header/path-unsafe chars replaced.
 
     Valid bundle names (ASCII letters, digits, ``_ . -``) pass through
     unchanged. Non-ASCII names are passed to Starlette as-is and encoded as
     RFC 5987 ``filename*=utf-8''...`` in Content-Disposition.
     """
-    raw = str(row.bundle_name or "").strip()
+    raw = str(row.get("bundle_name") or "").strip()
     cleaned = "".join(
         "_" if (ch in "/\\" or ord(ch) < 32 or ord(ch) == 127) else ch for ch in raw
     )
     cleaned = cleaned.strip().strip(".").strip()
     cleaned = cleaned[:180].rstrip(" .")
     if not cleaned:
-        cleaned = f"image-bundle-{row.id}"
+        cleaned = f"image-bundle-{row.get('id')}"
     return f"{cleaned}{suffix}"
 
 
-def _locate_bundle_file(row: ImageBundle, kind: str) -> tuple[Path, str, str]:
+def _locate_bundle_file(row: dict, kind: str) -> tuple[Path, str, str]:
     """Validate state + recorded path; return (path, filename, media_type)."""
-    if row.state == "exporting":
-        raise HTTPException(status_code=409, detail="离线镜像包仍在导出中，暂不可下载，请等待导出完成。")
-    if row.state == "failed":
-        raise HTTPException(status_code=409, detail="离线镜像包导出失败，无法下载，请重新导出。")
-    if row.state != "exported":
+    if row.get("state") != "exported":
         raise HTTPException(status_code=409, detail="离线镜像包当前状态不可下载。")
 
     try:
@@ -131,10 +126,10 @@ def _locate_bundle_file(row: ImageBundle, kind: str) -> tuple[Path, str, str]:
         raise HTTPException(status_code=503, detail="离线镜像包存储目录不可用，无法下载。") from exc
 
     if kind == "tar":
-        raw_path = row.export_path
+        raw_path = row.get("export_path")
         suffix, media_type, label = ".tar", "application/x-tar", "tar 包"
     else:
-        raw_path = row.sidecar_path
+        raw_path = row.get("sidecar_path")
         suffix, media_type, label = ".json", "application/json", "sidecar 清单"
 
     if not raw_path or not str(raw_path).strip():
@@ -143,13 +138,13 @@ def _locate_bundle_file(row: ImageBundle, kind: str) -> tuple[Path, str, str]:
     try:
         candidate = Path(str(raw_path)).expanduser().resolve()
     except (OSError, RuntimeError, ValueError) as exc:
-        logger.warning("Refusing image bundle %s download (%s): recorded path is not resolvable", row.id, kind)
+        logger.warning("Refusing image bundle %s download (%s): recorded path is not resolvable", row.get("id"), kind)
         raise HTTPException(status_code=403, detail=f"离线镜像包 {label} 文件路径不合法，拒绝下载。") from exc
 
     if candidate == root or not candidate.is_relative_to(root):
         logger.warning(
             "Refusing image bundle %s download (%s): recorded path is outside the managed store root",
-            row.id,
+            row.get("id"),
             kind,
         )
         raise HTTPException(status_code=403, detail=f"离线镜像包 {label} 文件不在受管存储目录内，拒绝下载。")
@@ -163,8 +158,12 @@ def _locate_bundle_file(row: ImageBundle, kind: str) -> tuple[Path, str, str]:
     return candidate, _bundle_download_filename(row, suffix), media_type
 
 
-def _get_bundle_or_404(db: Session, bundle_id: int) -> ImageBundle:
-    row = db.get(ImageBundle, bundle_id)
+def _get_bundle_or_404(db: Session, bundle_id: int) -> dict:
+    try:
+        bundle_service.store_root()
+    except bundle_service.ImageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    row = bundle_service.get_bundle(db, bundle_id)
     if row is None:
         raise HTTPException(status_code=404, detail="离线镜像包不存在。")
     return row
