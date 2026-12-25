@@ -171,13 +171,13 @@ export function TaskKindBadge({
   }
   if (variant === 'tag') {
     return (
-      <span className="inline-flex items-center whitespace-nowrap rounded-sm border border-input px-2 py-px text-xs font-normal text-foreground">
+      <span className="inline-flex items-center whitespace-nowrap rounded-sm border border-input px-2 py-px text-xs font-normal text-muted-foreground">
         {label}
       </span>
     );
   }
   return (
-    <span className="truncate text-xs font-medium text-foreground" title={label}>
+    <span className="truncate text-xs font-normal text-muted-foreground" title={label}>
       {label}
     </span>
   );

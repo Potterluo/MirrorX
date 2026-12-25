@@ -273,6 +273,7 @@ test.describe("MirrorX artifact console", () => {
   test("tasks page opens the new-task dialog directly with a model download tab and lists model tasks without a retry button", async ({ page }) => {
     const state = await mockApi(page);
     state.tasks = [
+      makeTask({ id: 1, kind: "image_sync", task_type: "once", source_image: "docker.io/library/nginx:latest", target_image: "harbor.local/demo/nginx:latest" }),
       makeTask({ id: 4, kind: "image_bundle_export", source_image: "quay.io/ascend/vllm-ascend:v0.9.2", target_image: "vllm-ascend-v0.9.2.tar", last_status: "running", phase: "pulling", progress_current: 1, progress_total: 4, progress_unit: "stages" }),
       makeTask({ id: 2, kind: "model_pull", source_image: "Systran/faster-whisper-tiny", target_image: "/mnt/model/faster-whisper-tiny", last_status: "failed", phase: "failed", spec: { provider: "huggingface", repo_id: "Systran/faster-whisper-tiny", revision: "main", dir_name: "faster-whisper-tiny" } }),
       makeTask({ id: 3, kind: "model_verify", source_image: "Qwen/Qwen3-Demo", target_image: "上游一致性校验", last_status: "failed", phase: "failed", spec: { model_id: "public:Qwen3-Demo" } }),
@@ -281,6 +282,13 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByRole("button", { name: "搜索镜像", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "搜索模型", exact: true })).toHaveCount(0);
     await expect(page.getByText("1/4 步").first()).toBeVisible();
+    const typeStyle = async (taskId, label) => page.locator(`[data-task-id="${taskId}"]`).getByText(label, { exact: true }).first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { fontSize: style.fontSize, fontWeight: style.fontWeight, color: style.color };
+    });
+    const originalTypeStyle = await typeStyle(1, "单次");
+    expect(await typeStyle(4, "离线镜像导出")).toEqual(originalTypeStyle);
+    expect(await typeStyle(2, "模型下载")).toEqual(originalTypeStyle);
     await page.getByRole("button", { name: "新任务", exact: true }).click();
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "单个任务" })).toBeVisible();
