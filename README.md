@@ -116,7 +116,7 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `IMAGE_SEARCH_REGISTRIES` | 空 | JSON 数组，追加可通过 `/_catalog` 搜索的 Registry v2（`id`、`name`、`registry`，可选 `scheme`、`tls_verify`、`description`） |
 | `MANAGED_REGISTRIES` | 空 | 「镜像 → Registry 浏览」的受管 Registry 列表：逗号分隔主机名（如 `docker.io,quay.io,harbor.example.com`）或 JSON 数组；页面同时会显示已有任务 / 离线包引用到的 Registry。刷新时对受管 Registry 尝试 Registry v2 `_catalog` 发现与 tags 拉取；`auth.json` 只提供凭据，不用于发现 Registry |
 | `REGISTRY_CATALOG_TLS_VERIFY` / `REGISTRY_CATALOG_INSECURE` | `true` / `false` | Registry 目录发现 HTTP 客户端 TLS 校验 / 是否允许对非本地主机使用明文 HTTP 并发送凭据（本地/私网默认自动回退 HTTP；公网仍建议 HTTPS） |
-| `REGISTRY_CATALOG_MAX_REPOSITORIES` / `REGISTRY_CATALOG_MAX_TAGS` | `500` / `2000` | 单个受管 Registry 每次目录发现的最大仓库数 / 每仓库最大 tag 数 |
+| `REGISTRY_CATALOG_MAX_REPOSITORIES` / `REGISTRY_CATALOG_MAX_TAGS` / `REGISTRY_CATALOG_MAX_TAG_REPOSITORIES` | `500` / `2000` / `30` | 单个受管 Registry 每次目录发现的最大仓库数 / 每仓库最大 tag 数 / 单次刷新最多拉取 tags 的仓库数；`_catalog` 发现只对 `MANAGED_REGISTRIES` 执行，未加入受管列表的已知 Registry 只刷新已知引用（每个 Registry 最多最新 8 个），避免代理/镜像站的大目录拖慢服务 |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
 | `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
