@@ -325,8 +325,8 @@ test.describe("MirrorX artifact console", () => {
       return { fontSize: style.fontSize, fontWeight: style.fontWeight, color: style.color };
     });
     const originalTypeStyle = await typeStyle(1, "单次");
-    expect(await typeStyle(4, "离线镜像导出")).toEqual(originalTypeStyle);
-    expect(await typeStyle(2, "模型下载")).toEqual(originalTypeStyle);
+    expect(await typeStyle(4, "离线包")).toEqual(originalTypeStyle);
+    expect(await typeStyle(2, "模型")).toEqual(originalTypeStyle);
     await page.getByRole("button", { name: "新任务", exact: true }).click();
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "单个任务" })).toBeVisible();
@@ -338,7 +338,7 @@ test.describe("MirrorX artifact console", () => {
     await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeHidden();
 
-    await expect(page.getByText("模型下载").first()).toBeVisible();
+    await expect(page.locator('[data-task-id="2"]').getByText("模型", { exact: true }).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "重新下载模型" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "重试下载" })).toHaveCount(0);
     await page.getByRole("tab", { name: /模型/ }).click();

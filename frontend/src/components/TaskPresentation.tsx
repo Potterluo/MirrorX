@@ -10,9 +10,9 @@ import { TaskTypeBadge } from '@/components/StatusBadge';
 import type { SyncTask } from '@/types';
 
 const KIND_LABELS: Record<string, string> = {
-  model_pull: '模型下载',
+  model_pull: '模型',
   model_verify: '完整性校验',
-  image_bundle_export: '离线镜像导出',
+  image_bundle_export: '离线包',
 };
 
 const RUNNING_LABELS: Record<string, string> = {
