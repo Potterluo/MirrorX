@@ -620,23 +620,17 @@ export function ModelsPage({
               ) : null}
             </div>
           ) : (
-            <div className="rounded-xl border border-border bg-card p-6 text-center shadow-sm sm:p-8">
-              <span className="mx-auto inline-flex size-10 items-center justify-center rounded-xl bg-secondary text-primary">
-                <SearchIcon size={18} aria-hidden="true" />
-              </span>
-              <h2 className="mt-3 text-sm font-semibold text-foreground">搜索 Hugging Face 与 ModelScope 模型</h2>
-              <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-muted-foreground">
-                输入模型名、仓库 ID 或关键词开始搜索。
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <span className="mr-1 text-[11px] text-muted-foreground">常用搜索</span>
+            <div className="flex min-h-[220px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-10 text-center">
+              <SearchIcon className="size-8 text-muted-foreground/60" aria-hidden="true" />
+              <div className="mt-2 text-sm font-medium">搜索 Hugging Face 与 ModelScope 模型</div>
+              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">输入模型名、仓库 ID 或关键词开始搜索。</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                 {QUICK_SEARCH_TERMS.map((term) => (
                   <Button
                     key={term}
                     type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="h-7 rounded-full px-3 text-xs! font-medium!"
+                    variant="outline"
+                    size="xs"
                     title={`搜索 ${term}`}
                     onClick={() => applyQuickSearch(term)}
                   >
