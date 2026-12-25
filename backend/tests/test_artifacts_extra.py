@@ -44,6 +44,7 @@ def artifact_root(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "MODEL_ROOT", str(model_root))
     monkeypatch.setattr(settings, "IMAGE_STORE_PATH", str(store))
     monkeypatch.setattr(settings, "DB_PATH", str(tmp_path / "test-artifacts.db"))
+    monkeypatch.setattr(settings, "STATE_DIR", str(tmp_path / "state"))
     return model_root, store
 
 
@@ -651,3 +652,90 @@ def test_artifact_migration_upgrades_from_c9f_and_downgrades_cleanly(tmp_path, m
     assert "image_bundles" not in Base.metadata.tables
     assert con.execute("SELECT COUNT(*) FROM sync_tasks").fetchone()[0] == 2
     con.close()
+
+
+# ── model download logging improvements (issue #12) ────────────────────────
+
+
+def test_worker_progress_monitor_emits_newly_completed_files(tmp_path):
+    from app.features.models.worker import ProgressMonitor
+
+    model_dir = tmp_path / "monitor-model"
+    model_dir.mkdir()
+    (model_dir / ".mirrorx.json").write_text("{}", encoding="utf-8")
+    (model_dir / "existing.bin").write_bytes(b"old")
+    events: list[dict] = []
+    monitor = ProgressMonitor(str(model_dir), 0, 0.25, events.append)
+    (model_dir / "sub").mkdir()
+    (model_dir / "sub" / "new.bin").write_bytes(b"1234567")
+    monitor.sample()
+    file_events = [event for event in events if event.get("type") == "file_done"]
+    assert file_events == [{"type": "file_done", "path": "sub/new.bin", "bytes": 7}]
+    monitor.sample()
+    assert len([event for event in events if event.get("type") == "file_done"]) == 1
+    (model_dir / "final.bin").write_bytes(b"ab")
+    monitor.finish()
+    assert [event["path"] for event in events if event.get("type") == "file_done"] == [
+        "sub/new.bin",
+        "final.bin",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_model_pull_logs_time_heartbeat_and_file_completions(db_session, artifact_root, monkeypatch):
+    import types
+
+    model_root, _ = artifact_root
+    task = _mk_task(
+        db_session,
+        kind="model_pull",
+        spec={"provider": "huggingface", "repo_id": "org/demo", "revision": "main", "dir_name": "Log-Demo"},
+        target_image=str(model_root / "Log-Demo"),
+    )
+    events = [
+        {"type": "stage", "stage": "metadata"},
+        {"type": "meta", "bytes_total": 1000, "files_total": 2},
+        {"type": "progress", "bytes_downloaded": 10, "bytes_total": 1000},
+        {"type": "progress", "bytes_downloaded": 15, "bytes_total": 1000},
+        {"type": "progress", "bytes_downloaded": 300, "bytes_total": 1000},
+        {"type": "file_done", "path": "weights/a.bin", "bytes": 500},
+        {"type": "done", "bytes_downloaded": 1000, "bytes_total": 1000, "files_total": 2},
+    ]
+    ticks = iter([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+
+    async def fake_exec(*cmd, **kwargs):
+        return FakeProc(events)
+
+    monkeypatch.setattr(model_ops.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(model_ops, "MODEL_PROGRESS_LOG_INTERVAL_SECONDS", 2.0)
+    monkeypatch.setattr(model_ops, "time", types.SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(model_ops._integrity, "bind_model", lambda *a, **k: {"file_count": 2})
+    monkeypatch.setattr(model_ops.model_service, "refresh_one", lambda db, name: None)
+    ctx = OperationContext(task.id)
+    result = await model_ops.run_model_pull(task, ctx)
+    assert result["success"] is True
+    text = "\n".join(ctx.lines)
+    assert "开始下载 2 个文件，共 1000 字节" in text
+    # Same 1% repeated later: only the time-based heartbeat logs it once.
+    assert text.count("下载进度 1% · 15/1000 字节") == 1
+    assert "下载进度 30% · 300/1000 字节" in text
+    assert "文件完成：weights/a.bin（500 字节，耗时 4.0s）" in text
+    assert (Path(settings.STATE_DIR) / "logs" / f"model-{task.id}.log").is_file()
+    tokens.pop(task.id)
+
+
+def test_task_worker_log_endpoint_downloads_only_state_logs(client, db_session, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "STATE_DIR", str(tmp_path / "worker-state"))
+    task = _mk_task(db_session, kind="model_pull")
+    log_dir = tmp_path / "worker-state" / "logs"
+    log_dir.mkdir(parents=True)
+    log_file = log_dir / f"model-{task.id}.log"
+    log_file.write_bytes(b"SDK stderr line\nsecond line\n")
+    response = client.get(f"/api/tasks/{task.id}/logs/file")
+    assert response.status_code == 200
+    assert response.text == "SDK stderr line\nsecond line\n"
+    assert response.headers["content-type"].startswith("text/plain")
+    assert f"mirrorx-task-{task.id}-worker.log" in response.headers["content-disposition"]
+    other = _mk_task(db_session, kind="model_pull")
+    assert client.get(f"/api/tasks/{other.id}/logs/file").status_code == 404
+    assert client.get("/api/tasks/999999/logs/file").status_code == 404

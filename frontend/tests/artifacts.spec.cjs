@@ -61,6 +61,34 @@ async function mockApi(page) {
       updated_at: "2026-12-25T03:00:00+00:00",
     });
     if (path === "/api/tasks/stats") return json({ total: state.tasks.length, active: state.tasks.length, paused: 0, completed: 0, queued: 0, success: 0, failed: 1, running: 0, children_total: 0, model_tasks: state.tasks.filter((task) => ["model_pull", "model_verify"].includes(task.kind)).length, concurrency: { max_concurrent: 3, currently_running: 0, running_task_ids: [], slots_available: 3 } });
+    const taskDetailMatch = path.match(/^\/api\/tasks\/(\d+)$/);
+    if (taskDetailMatch && method === "GET") {
+      const task = state.tasks.find((item) => item.id === Number(taskDetailMatch[1]));
+      return task ? json(task) : json({ detail: "Task not found" }, 404);
+    }
+    const taskWorkerLogMatch = path.match(/^\/api\/tasks\/(\d+)\/logs\/file$/);
+    if (taskWorkerLogMatch && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "content-disposition": `attachment; filename="mirrorx-task-${taskWorkerLogMatch[1]}-worker.log"`,
+        },
+        body: "SDK stderr line\nsecond line\n",
+      });
+    }
+    const taskLogsMatch = path.match(/^\/api\/tasks\/(\d+)\/logs$/);
+    if (taskLogsMatch && method === "GET") {
+      return json([{
+        id: 500 + Number(taskLogsMatch[1]),
+        task_id: Number(taskLogsMatch[1]),
+        started_at: now,
+        finished_at: now,
+        status: "failed",
+        output: "[mirrorx] 开始任务\n[mirrorx] 下载错误：repo unreachable",
+        error: "",
+      }]);
+    }
     if (path === "/api/tasks" && method === "GET") {
       let items = state.tasks;
       const kind = url.searchParams.get("kind");
@@ -392,6 +420,31 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText("Llama-3.1-8B").first()).toBeVisible();
     await expect(page.locator('img[src="/orgs/meta.svg"]').first()).toBeVisible();
     await expect.poll(() => state.requests.some((req) => req.path === "/api/models/discovery/search" && req.search.includes("provider=huggingface"))).toBe(true);
+  });
+
+  test("model download task inspector downloads the raw worker log", async ({ page }) => {
+    const state = await mockApi(page);
+    state.tasks = [makeTask({
+      id: 2,
+      kind: "model_pull",
+      source_image: "Systran/faster-whisper-tiny",
+      target_image: "/mnt/model/faster-whisper-tiny",
+      last_status: "failed",
+      phase: "failed",
+    })];
+    await page.goto("/#/tasks");
+    const row = page.locator('[role="row"][data-task-id="2"]');
+    await row.waitFor();
+    // Focus + Enter avoids clicking a copy button in the middle of the row.
+    await row.focus();
+    await page.keyboard.press("Enter");
+    const downloadButton = page.getByRole("button", { name: "下载日志" });
+    await expect(downloadButton).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      downloadButton.click(),
+    ]);
+    expect(download.suggestedFilename()).toBe("mirrorx-task-2-worker.log");
   });
 
   test("image search tab is driven by the top search input and calls the live image search API", async ({ page }) => {

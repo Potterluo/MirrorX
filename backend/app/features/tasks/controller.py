@@ -8,8 +8,8 @@ import json
 import logging
 from typing import Union
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.pagination import PaginationQuery
@@ -448,6 +448,33 @@ def get_task_logs(
     # Validate task exists
     service.get_task(task_id)
     return service.repo.list_logs(task_id, limit)
+
+
+@router.get("/{task_id}/logs/file")
+def download_task_worker_log(task_id: int, service: TaskService = Depends(get_task_service)):
+    """Download the raw model-worker log (SDK stderr) for a task.
+
+    Only files inside ``STATE_DIR/logs`` for the requested integer task id are
+    served; symlink/path escapes are rejected. Model verification and image
+    tasks have no worker file and return 404.
+    """
+    service.get_task(task_id)
+    from app.features.models.log_paths import worker_log_path, worker_logs_dir
+
+    logs_dir = worker_logs_dir().resolve()
+    candidate = worker_log_path(task_id)
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="该任务暂无 worker 原始日志。") from exc
+    if not resolved.is_relative_to(logs_dir) or not resolved.is_file():
+        raise HTTPException(status_code=404, detail="该任务暂无 worker 原始日志。")
+    return FileResponse(
+        path=resolved,
+        media_type="text/plain; charset=utf-8",
+        filename=f"mirrorx-task-{task_id}-worker.log",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ── Cron description ──────────────────────────────────────────

@@ -7,6 +7,7 @@ import {
   ArrowDownIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
   XIcon,
 } from 'lucide-react';
 
@@ -68,11 +69,13 @@ function InspectorLogs({
   containerRef,
   active,
   taskActive,
+  kind,
 }: {
   taskId: number;
   containerRef: RefObject<HTMLDivElement | null>;
   active: boolean;
   taskActive: boolean;
+  kind?: string;
 }) {
   const queryClient = useQueryClient();
   const logsQuery = useTaskLogs(taskId);
@@ -86,6 +89,7 @@ function InspectorLogs({
   const [streamState, setStreamState] = useState<StreamState>('idle');
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [workerLogDownloading, setWorkerLogDownloading] = useState(false);
   const [copyTimer, setCopyTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -171,6 +175,38 @@ function InspectorLogs({
     }
   }
 
+  async function handleDownloadWorkerLog() {
+    if (workerLogDownloading) return;
+    setWorkerLogDownloading(true);
+    try {
+      const response = await fetch(`${BASE_URL}/tasks/${taskId}/logs/file`);
+      if (!response.ok) {
+        let message = '该任务暂无 worker 原始日志。';
+        try {
+          const payload = (await response.json()) as { detail?: string };
+          if (payload.detail) message = payload.detail;
+        } catch {
+          // Keep the generic message when the error body is not JSON.
+        }
+        toast.error(message);
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `mirrorx-task-${taskId}-worker.log`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('下载日志失败，请检查网络连接后重试');
+    } finally {
+      setWorkerLogDownloading(false);
+    }
+  }
+
   const hasLive = liveOutput.length > 0;
   const liveLines = hasLive
     ? liveOutput
@@ -238,6 +274,18 @@ function InspectorLogs({
               </Button>
             )}
             <span className="font-mono">skopeo</span>
+            {kind === 'model_pull' && (
+              <Button
+                variant="outline"
+                size="xs"
+                title="下载 worker 原始日志（SDK stderr）"
+                disabled={workerLogDownloading}
+                onClick={() => void handleDownloadWorkerLog()}
+              >
+                <DownloadIcon />
+                {workerLogDownloading ? '下载中…' : '下载日志'}
+              </Button>
+            )}
             {copyValue && (
               <Button variant="outline" size="xs" title="复制输出" onClick={() => void handleCopy(copyValue)}>
                 {copied ? <CheckIcon /> : <CopyIcon />}
@@ -541,6 +589,7 @@ export function TaskInspector({
 
             <InspectorLogs
               taskId={task.id}
+              kind={task.kind}
               containerRef={terminalRef}
               active={open}
               taskActive={['queued', 'running'].includes(task.last_status)}

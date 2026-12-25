@@ -163,7 +163,7 @@ Poll at a moderate interval, such as every 5 to 10 seconds, with an automation-s
 - `last_status="queued"`: accepted but not yet executing.
 - `last_status="running"`: dispatched or executing; `is_running` is true.
 - Terminal values are `success`, `failed`, `cancelled`, and `completed`. Stop waiting for that run and inspect logs when the result is not `success`.
-- When a task fails or is cancelled, `result` is a JSON object containing at least `{"success": false, "error": "<reason>"}` (cancelled runs also include `"cancelled": true`); callers no longer need to fetch logs only to discover the failure reason.
+- When a task fails or is cancelled, `result` is a JSON object containing at least `{"success": false, "error": "<reason>"}` (cancelled runs also include `"cancelled": true`); callers no longer need to fetch logs only to discover the failure reason. If mirroring emitted log lines into the running DB row failed, `result` also carries `log_persistence_failures` (count) and `log_warning` (the stored log may be incomplete).
 - Null or empty `last_status` means no execution has been queued/recorded yet, as with `execute=false`.
 - `status` (`active`, `paused`, or `completed`) is the task lifecycle/configuration state, not the result of the latest copy. Do not use it as a substitute for `last_status`.
 - Scheduled tasks can run again after a terminal result. Use `last_run_time` and the persisted log timestamps to associate observations with a particular run.
@@ -404,6 +404,8 @@ curl -sS "$MIRRORX_URL/api/tasks/41/logs?limit=50"
 ```
 
 `limit` defaults to 50 and ranges from 1 to 500. The response is a newest-first array with `id`, `task_id`, `started_at`, `finished_at`, `status`, `output`, and `error`. Log status can be `running`, `success`, `failed`, or `cancelled`. Use logs to diagnose registry authentication, TLS, network, timeout, and skopeo failures after polling reaches a terminal state.
+
+Model download tasks also have a raw worker (SDK stderr) log under `STATE_DIR/logs/model-<task_id>.log`: `GET /api/tasks/{task_id}/logs/file` returns it as a text attachment (`mirrorx-task-<id>-worker.log`) or 404 when absent. Download `output` includes a time-throttled progress heartbeat (at least every 10 seconds plus 10% milestones) and file-completion lines; use `MODEL_HF_DISCOVERY_ENDPOINT` / `MODEL_MODELSCOPE_DISCOVERY_ENDPOINT` when the download mirror lacks public discovery APIs (empty falls back to the download endpoint config).
 
 ### Live output
 

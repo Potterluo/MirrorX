@@ -241,3 +241,33 @@ def test_network_filesystem_detection_warning_and_db_error_message(client, monke
     payload = json.loads(response.body)
     assert payload["error"]["code"] == "DATABASE_UNAVAILABLE"
     assert "NFS" in payload["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_running_log_persistence_failures_warn_and_appear_in_result(client, db_session, monkeypatch):
+    task = _task(db_session)
+
+    class BrokenSessionFactory:
+        def __call__(self):
+            raise RuntimeError("log database unavailable")
+
+    async def fake_dispatch(task_obj, ctx):
+        ctx.SessionLocal = BrokenSessionFactory()
+        ctx.emit("progress line one")
+        ctx.emit("progress line two")
+        return {"success": False, "error": "upstream failed"}
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        execution.logger,
+        "warning",
+        lambda message, *args, **kwargs: warnings.append(str(message) % args),
+    )
+    monkeypatch.setattr(execution, "_dispatch_operation", fake_dispatch)
+    await execution.execute_operation(task.id)
+
+    payload = client.get(f"/api/tasks/{task.id}").json()
+    assert payload["last_status"] == "failed" and payload["result"]["error"] == "upstream failed"
+    assert payload["result"]["log_persistence_failures"] == 2
+    assert "日志持久化失败 2 次" in payload["result"]["log_warning"]
+    assert any("Failed to persist running log" in line for line in warnings)

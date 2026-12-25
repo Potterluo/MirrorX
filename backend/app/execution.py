@@ -613,6 +613,8 @@ class OperationContext:
         self.SessionLocal = SessionLocal
         self._lines: list[str] = []
         self._persisted_lines = 0
+        self.log_persist_failures = 0
+        self.last_log_persist_error: str | None = None
 
     def emit(self, line: object) -> None:
         text = str(line).rstrip()
@@ -661,8 +663,19 @@ class OperationContext:
             running_log.output = self._render_output(self._lines)
             db.commit()
             self._persisted_lines = len(self._lines)
-        except Exception:
-            logger.debug("Failed to persist running log for task %d", self.task_id, exc_info=True)
+        except Exception as exc:
+            self.log_persist_failures += 1
+            self.last_log_persist_error = str(exc)[:300]
+            # Never let the log mirror break the operation, but make repeated
+            # DB failures visible to operators instead of hiding them at debug.
+            if self.log_persist_failures == 1 or self.log_persist_failures % 10 == 0:
+                logger.warning(
+                    "Failed to persist running log for task %d (failures=%d): %s",
+                    self.task_id,
+                    self.log_persist_failures,
+                    self.last_log_persist_error,
+                    exc_info=True,
+                )
             try:
                 if db is not None:
                     db.rollback()
@@ -783,6 +796,14 @@ async def _execute_operation_locked(
         success = bool(result.get("success"))
         error = str(result.get("error") or "")[:2000]
         result_data = result.get("result")
+        log_failures = int(getattr(ctx, "log_persist_failures", 0) or 0)
+        if log_failures > 0:
+            enriched = dict(result_data) if isinstance(result_data, dict) else {}
+            enriched["log_persistence_failures"] = log_failures
+            enriched["log_warning"] = (
+                f"运行日志持久化失败 {log_failures} 次，任务日志可能不完整；请检查数据库连接/存储后重试。"
+            )
+            result_data = enriched
 
         db.refresh(task)
         finished_at = datetime.now(timezone.utc)

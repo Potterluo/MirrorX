@@ -17,6 +17,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.features.models import integrity, service as model_service, tokens
+from app.features.models.log_paths import worker_log_path
 from app.features.models.schemas import DIR_RE, RESERVED_DIRS, clean_repo_id, clean_revision
 from app.features.models.settings_adapter import model_settings
 from app.features.models.worker import PREFIX
@@ -24,6 +25,7 @@ from app.features.models.worker import PREFIX
 logger = logging.getLogger(__name__)
 _integrity = integrity.IntegrityService(model_settings)
 BACKEND_DIR = Path(__file__).resolve().parents[3]
+MODEL_PROGRESS_LOG_INTERVAL_SECONDS = 10.0
 
 
 def _iso_now() -> str:
@@ -164,7 +166,7 @@ async def run_model_pull(task, ctx) -> dict:
         "max_workers": 4,
         "disable_xet": bool(settings.MODEL_HF_DISABLE_XET),
     }
-    log_path = state_dir / "logs" / f"model-{task.id}.log"
+    log_path = worker_log_path(task.id)
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -190,6 +192,8 @@ async def run_model_pull(task, ctx) -> dict:
     done_event: dict | None = None
     error_event: dict | None = None
     last_percent = -1
+    last_progress_log_at = time.monotonic()
+    download_started_at = time.monotonic()
     log_handle = None
     try:
         ctx.update_task(phase="metadata")
@@ -224,7 +228,11 @@ async def run_model_pull(task, ctx) -> dict:
             elif etype == "meta":
                 total = int(event.get("bytes_total") or 0)
                 files = int(event.get("files_total") or 0)
+                download_started_at = time.monotonic()
+                last_progress_log_at = download_started_at
                 ctx.emit(f"[mirrorx] 上游元数据：{files} 个文件，{total} 字节")
+                if files or total:
+                    ctx.emit(f"[mirrorx] 开始下载 {files} 个文件，共 {total} 字节")
                 ctx.update_task(progress_total=total, progress_unit="bytes" if total else "files", phase="downloading")
             elif etype == "progress":
                 current = max(0, int(event.get("bytes_downloaded") or 0))
@@ -238,9 +246,28 @@ async def run_model_pull(task, ctx) -> dict:
                     eta_seconds=int(event["eta_seconds"]) if isinstance(event.get("eta_seconds"), (int, float)) and event["eta_seconds"] >= 0 else None,
                 )
                 percent = int(current * 100 / total) if total else -1
-                if percent >= 0 and (percent - last_percent >= 10 or percent == 100):
-                    last_percent = percent
-                    ctx.emit(f"[mirrorx] 下载进度 {percent}% · {current}/{total} 字节")
+                now = time.monotonic()
+                percent_milestone = (
+                    percent >= 0
+                    and percent != last_percent
+                    and (percent - last_percent >= 10 or percent == 100)
+                )
+                timed_heartbeat = now - last_progress_log_at >= MODEL_PROGRESS_LOG_INTERVAL_SECONDS
+                if percent_milestone or timed_heartbeat:
+                    if percent >= 0:
+                        last_percent = percent
+                        ctx.emit(f"[mirrorx] 下载进度 {percent}% · {current}/{total} 字节")
+                    else:
+                        ctx.emit(f"[mirrorx] 下载进度（总量未知）· {current} 字节")
+                    last_progress_log_at = now
+            elif etype == "file_done":
+                relative = str(event.get("path") or "").strip()
+                if relative:
+                    size = max(0, int(event.get("bytes") or 0))
+                    elapsed = max(0.0, time.monotonic() - download_started_at)
+                    ctx.emit(
+                        f"[mirrorx] 文件完成：{_redact(relative, token)}（{size} 字节，耗时 {elapsed:.1f}s）"
+                    )
             elif etype == "done":
                 done_event = event
                 actual = max(0, int(event.get("bytes_downloaded") or 0))

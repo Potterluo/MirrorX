@@ -265,6 +265,20 @@ def _error_text(provider: str, exc: BaseException) -> str:
     label = "Hugging Face" if provider == "huggingface" else "ModelScope"
     raw = str(exc).strip() or type(exc).__name__
     lower = raw.lower()
+    status = getattr(exc, "status", None)
+    auth_error = status in (401, 403) or bool(re.search(r"\bHTTP\s+(401|403)\b", raw))
+    if auth_error:
+        env_name = (
+            "MODEL_HF_DISCOVERY_ENDPOINT"
+            if provider == "huggingface"
+            else "MODEL_MODELSCOPE_DISCOVERY_ENDPOINT"
+        )
+        code = status if status in (401, 403) else "401/403"
+        return (
+            f"{label} 发现接口返回 {code}（无权访问）。公开热榜与搜索不需要 Token，"
+            f"当前端点可能是不支持发现 API 的镜像站。请把 {env_name} 指向官方或支持发现 API 的端点"
+            "（模型下载仍可继续使用当前镜像端点）。"
+        )
     if any(token in lower for token in ("429", "too many requests", "rate limit")):
         return f"{label} 当前触发请求频率限制（429），请稍后重试，或配置可用的镜像端点。"
     if any(token in lower for token in ("timeout", "timed out")):
@@ -291,13 +305,23 @@ def _join_notices(*notices: Any) -> str:
 class DiscoveryService:
     def __init__(self, settings: Settings):
         self.settings = settings
-        primary = (settings.hf_endpoint or os.getenv("MODEL_HF_ENDPOINT") or os.getenv("HF_ENDPOINT") or OFFICIAL_HF).rstrip("/")
+        configured_hf = getattr(settings, "hf_discovery_endpoints", None)
+        if configured_hf is not None:
+            candidates_hf = list(configured_hf)
+        else:
+            primary = (settings.hf_endpoint or os.getenv("MODEL_HF_ENDPOINT") or os.getenv("HF_ENDPOINT") or OFFICIAL_HF).rstrip("/")
+            candidates_hf = [primary, *settings.hf_fallback_endpoints]
         self.hf_endpoints: list[str] = []
-        for endpoint in [primary, *settings.hf_fallback_endpoints]:
+        for endpoint in candidates_hf:
             clean = (endpoint or "").strip().rstrip("/")
             if clean and clean not in self.hf_endpoints:
                 self.hf_endpoints.append(clean)
-        self.modelscope_endpoint = (settings.modelscope_endpoint or OFFICIAL_MS).rstrip("/")
+        if not self.hf_endpoints:
+            self.hf_endpoints = [OFFICIAL_HF]
+        modelscope_discovery = getattr(settings, "modelscope_discovery_endpoint", None)
+        self.modelscope_endpoint = (
+            modelscope_discovery or getattr(settings, "modelscope_endpoint", None) or OFFICIAL_MS
+        ).rstrip("/")
         self._cache: dict[str, dict[str, Any]] = {}
         self._cache_lock = threading.Lock()
         self._timeout = max(2, int(settings.discovery_timeout))

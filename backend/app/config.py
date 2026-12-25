@@ -125,6 +125,11 @@ class Settings(BaseSettings):
     MODEL_ROOT: str = ""
     MODEL_HF_ENDPOINT: str = ""
     MODEL_HF_FALLBACK_ENDPOINTS: str = ""
+    # Optional discovery-only endpoints. Empty = discover via the download
+    # endpoint configuration above (backward compatible). Set these when the
+    # download mirror only proxies repository content (no search/trend APIs).
+    MODEL_HF_DISCOVERY_ENDPOINT: str = ""
+    MODEL_MODELSCOPE_DISCOVERY_ENDPOINT: str = ""
     # huggingface_hub 1.x defaults to Xet storage, which many HF mirrors do not
     # support. Keep Xet disabled by default; set false only for upstreams that
     # explicitly support Xet.

@@ -162,7 +162,8 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `STATE_DIR` | `data` | 模型任务临时配置/本地日志目录（与数据库后端无关；容器中通常是 `/app/data`，建议持久化或可写） |
 | `ANNOUNCEMENT_PATH` | 空 | 可选 Markdown 公告/教程文件路径（容器内路径；推荐挂载目录，见下方「公告文件挂载」）。每次请求直接读取容器内文件，不做进程内缓存；配置且文件可读时，顶栏显示「公告」按钮，弹窗用 Markdown 渲染（支持 GFM 表格/任务列表/代码块，原始 HTML 不执行）；为空、缺失或超过 2MB 时不显示 |
 | `MODEL_ROOT` | 空（禁用） | 本地模型库根目录；需可读，下载任务还需可写。生产建议挂载到 `/mnt/model` |
-| `MODEL_HF_ENDPOINT` / `MODEL_HF_FALLBACK_ENDPOINTS` / `MODEL_MODELSCOPE_ENDPOINT` | 空（官方端点） | 模型下载与在线发现的上游端点 / 镜像回退端点；`MODEL_HF_FALLBACK_ENDPOINTS=none` 可显式关闭回退 |
+| `MODEL_HF_ENDPOINT` / `MODEL_HF_FALLBACK_ENDPOINTS` / `MODEL_MODELSCOPE_ENDPOINT` | 空（官方端点） | **模型下载**的上游端点 / 镜像回退端点；未设置下方发现专用端点时，在线发现会回落到这些值（保持兼容）。`MODEL_HF_FALLBACK_ENDPOINTS=none` 可显式关闭回退 |
+| `MODEL_HF_DISCOVERY_ENDPOINT` / `MODEL_MODELSCOPE_DISCOVERY_ENDPOINT` | 空 | 在线热榜/搜索专用端点，与下载端点分开配置；为空时回落下载端点配置。HF 支持逗号分隔多个发现端点并并发择优；可让“内网镜像下载 + 官方站发现”同时成立。若发现接口返回 401/403，错误会提示该端点可能是不支持发现 API 的镜像站，而不是让用户去找 Token。内部/集群内发现端点若经企业 HTTP 代理访问，请在 `NO_PROXY` 中使用完全限定域名（如 `ms-router.namespace.svc.cluster.local`） |
 | `MODEL_HF_DISABLE_XET` | `true` | 默认禁用 `huggingface_hub` 1.x 的 Xet 下载协议（下游进程设置 `HF_HUB_DISABLE_XET=1`），适配不支持 Xet 的 HF 镜像（如 hf-mirror.com）；仅当上游明确支持 Xet 时才设为 `false`。下载错误若检测到 Xet 会给出对应提示 |
 | `MODEL_DOWNLOAD_CONCURRENCY` / `MODEL_VERIFY_CONCURRENCY` | `2` / `1` | 模型下载、完整性校验各自独立并发槽位 |
 | `MODEL_DISCOVERY_CACHE_TTL` / `MODEL_DISCOVERY_TIMEOUT` / `MODEL_INTEGRITY_TIMEOUT` | `300` / `8` / `20` | 发现缓存 TTL（秒）、发现与校验的上游超时（秒） |
@@ -171,6 +172,12 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 
 完整列表见 [`backend/app/config.py`](backend/app/config.py)；网络路径调优
 （hostAliases、出口代理）见 [`docs/RELIABILITY.md`](docs/RELIABILITY.md)。
+
+### 模型下载日志
+
+- **进度心跳**：下载进度在百分比跨越 10% 里程碑之外，至少每 10 秒输出一条（慢链路也会稳定显示进度/字节数）；上游元数据到达后输出「开始下载 N 个文件」，每个新完成的文件输出文件名、大小与耗时。
+- **worker 原始日志**：SDK 的 stderr 仍在 `STATE_DIR/logs/model-<task_id>.log`，新增 `GET /api/tasks/{task_id}/logs/file` 直接下载该文件（文本附件，`mirrorx-task-<id>-worker.log`）；模型下载任务详情 Drawer 的日志面板提供「下载日志」按钮。普通执行输出仍通过 `GET /api/tasks/{task_id}/logs` / SSE 获取。
+- **日志持久化失败可见**：运行日志镜像写入数据库失败不再静默，会打印 warning；失败次数计入任务 `result.log_persistence_failures` 并附带 `result.log_warning` 提醒日志可能不完整。
 
 ### 公告文件挂载（Kubernetes）
 

@@ -48,9 +48,49 @@ class ModelSettings:
         return result
 
     @property
+    def hf_discovery_endpoints(self) -> list[str]:
+        """Endpoints used only for public HF discovery (trending/search).
+
+        ``MODEL_HF_DISCOVERY_ENDPOINT`` accepts one endpoint or a comma-separated
+        list. When empty, discovery falls back to the download endpoint config
+        (``MODEL_HF_ENDPOINT``/``HF_ENDPOINT`` plus fallbacks) for compatibility.
+        """
+        raw = (
+            app_settings.MODEL_HF_DISCOVERY_ENDPOINT
+            or os.getenv("MODEL_HF_DISCOVERY_ENDPOINT")
+            or ""
+        ).strip()
+        if raw:
+            endpoints: list[str] = []
+            for value in raw.split(","):
+                clean = value.strip().rstrip("/")
+                if clean and clean not in endpoints:
+                    endpoints.append(clean)
+            if endpoints:
+                return endpoints
+        primary = self.hf_endpoint or OFFICIAL_HF
+        return list(dict.fromkeys([primary, *self.hf_fallback_endpoints]))
+
+    @property
     def modelscope_endpoint(self) -> str | None:
         value = (app_settings.MODEL_MODELSCOPE_ENDPOINT or "").strip().rstrip("/")
         return value or None
+
+    @property
+    def modelscope_discovery_endpoint(self) -> str | None:
+        """Endpoint used only for public ModelScope trending/search.
+
+        Empty falls back to the download endpoint (``MODEL_MODELSCOPE_ENDPOINT``)
+        and finally to the official site.
+        """
+        raw = (
+            app_settings.MODEL_MODELSCOPE_DISCOVERY_ENDPOINT
+            or os.getenv("MODEL_MODELSCOPE_DISCOVERY_ENDPOINT")
+            or ""
+        ).strip().rstrip("/")
+        if raw:
+            return raw.split(",", 1)[0].strip().rstrip("/") or None
+        return self.modelscope_endpoint
 
     @property
     def discovery_timeout(self) -> int:

@@ -452,3 +452,80 @@ def test_leaderboard_api_allows_30_defaults_to_10_and_rejects_more(client, monke
             params={"provider": "huggingface", "limit": bad_limit},
         )
         assert bad.status_code == 422
+
+
+# ── separate discovery endpoints / auth hints (issue #11) ───────────
+
+
+class _SplitSettings:
+    hf_endpoint = "https://hf-download.test"
+    hf_fallback_endpoints = ["https://hf-fallback.test"]
+    hf_discovery_endpoints = ["https://hf-discovery.test"]
+    modelscope_endpoint = "https://ms-download.test"
+    modelscope_discovery_endpoint = "https://ms-discovery.test"
+    discovery_timeout = 2
+    discovery_cache_ttl = 300
+
+
+def test_discovery_service_uses_separate_discovery_endpoints():
+    svc = DiscoveryService(_SplitSettings())
+    assert svc.hf_endpoints == ["https://hf-discovery.test"]
+    assert svc.modelscope_endpoint == "https://ms-discovery.test"
+
+
+def test_model_settings_supports_discovery_endpoint_overrides_and_fallback(monkeypatch):
+    from app.features.models import settings_adapter as adapter
+
+    app_settings = adapter.app_settings
+    monkeypatch.setattr(app_settings, "MODEL_HF_ENDPOINT", "https://hf-download.test")
+    monkeypatch.setattr(app_settings, "MODEL_HF_FALLBACK_ENDPOINTS", "https://hf-fallback.test")
+    monkeypatch.setattr(app_settings, "MODEL_MODELSCOPE_ENDPOINT", "https://ms-download.test")
+    monkeypatch.delenv("MODEL_HF_DISCOVERY_ENDPOINT", raising=False)
+    monkeypatch.delenv("MODEL_MODELSCOPE_DISCOVERY_ENDPOINT", raising=False)
+    monkeypatch.setattr(app_settings, "MODEL_HF_DISCOVERY_ENDPOINT", "")
+    monkeypatch.setattr(app_settings, "MODEL_MODELSCOPE_DISCOVERY_ENDPOINT", "")
+    assert adapter.model_settings.hf_discovery_endpoints == [
+        "https://hf-download.test",
+        "https://hf-fallback.test",
+    ]
+    assert adapter.model_settings.modelscope_discovery_endpoint == "https://ms-download.test"
+    monkeypatch.setattr(app_settings, "MODEL_HF_DISCOVERY_ENDPOINT", "https://hf-discovery.test, https://hf-discovery2.test")
+    monkeypatch.setattr(app_settings, "MODEL_MODELSCOPE_DISCOVERY_ENDPOINT", "https://ms-discovery.test")
+    assert adapter.model_settings.hf_discovery_endpoints == [
+        "https://hf-discovery.test",
+        "https://hf-discovery2.test",
+    ]
+    assert adapter.model_settings.modelscope_discovery_endpoint == "https://ms-discovery.test"
+
+
+def test_modelscope_401_suggests_discovery_endpoint_instead_of_token_error():
+    fake = FakeMS(
+        trend_error=DiscoveryHTTPError(
+            'HTTP 401: {"errors":[{"status":401,"message":"Unauthorized or Bad credentials"}]}',
+            401,
+        ),
+        models_error=DiscoveryHTTPError("HTTP 401: Unauthorized or Bad credentials", 401),
+    )
+    svc = _ms_service(fake)
+
+    with pytest.raises(DiscoveryError) as excinfo:
+        svc.leaderboard("modelscope")
+    message = str(excinfo.value)
+    assert "MODEL_MODELSCOPE_DISCOVERY_ENDPOINT" in message
+    assert "Token" in message
+    assert "Unauthorized or Bad credentials" not in message
+
+    search = svc.search("llama", provider="modelscope")
+    assert search["errors"], search
+    search_message = search["errors"][0]["message"]
+    assert "MODEL_MODELSCOPE_DISCOVERY_ENDPOINT" in search_message
+    assert "Unauthorized or Bad credentials" not in search_message
+
+
+def test_hf_403_suggests_discovery_endpoint():
+    from app.features.models.discovery import _error_text
+
+    message = _error_text("huggingface", DiscoveryHTTPError("HTTP 403: Forbidden", 403))
+    assert "MODEL_HF_DISCOVERY_ENDPOINT" in message
+    assert "Token" in message
+    assert "Forbidden" not in message

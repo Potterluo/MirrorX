@@ -95,6 +95,30 @@ def _final_tree_bytes(local_dir: str) -> int:
     return total
 
 
+def _model_files(local_dir: str) -> dict[str, int]:
+    """Return completed model files (relative path -> bytes), excluding SDK caches/markers."""
+    files: dict[str, int] = {}
+    for root, dirs, names in os.walk(local_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in _INTERNAL_DIRS]
+        for filename in names:
+            if root == local_dir and (
+                filename == _MARKER_FILE
+                or filename == _INTEGRITY_MANIFEST_FILE
+                or filename.startswith(f"{_INTEGRITY_MANIFEST_FILE}.")
+            ):
+                continue
+            full = os.path.join(root, filename)
+            try:
+                info = os.stat(full, follow_symlinks=True)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            relative = os.path.relpath(full, local_dir).replace(os.sep, "/")
+            files[relative] = int(info.st_size)
+    return files
+
+
 class ProgressMonitor(threading.Thread):
     def __init__(
         self,
@@ -113,6 +137,9 @@ class ProgressMonitor(threading.Thread):
         self._last_time = time.monotonic()
         self._speed = 0.0
         self._lock = threading.Lock()
+        # Files already present before this run (resume/partial dir) are not
+        # reported as newly completed; newly appearing final files are.
+        self._seen_files: set[str] = set(_model_files(local_dir).keys())
 
     def sample(self) -> int:
         current = _tree_bytes(self.local_dir, include_hidden=True)
@@ -139,6 +166,11 @@ class ProgressMonitor(threading.Thread):
                     "stage": "downloading",
                 }
             )
+            for relative, size in _model_files(self.local_dir).items():
+                if relative in self._seen_files:
+                    continue
+                self._seen_files.add(relative)
+                self.emit({"type": "file_done", "path": relative, "bytes": int(size)})
         return current
 
     def run(self) -> None:
@@ -149,6 +181,12 @@ class ProgressMonitor(threading.Thread):
         self._stop_event.set()
         if self.is_alive():
             self.join(timeout=3)
+        # One final scan guarantees newly completed files get a file_done event
+        # even when a fast download finishes before the next timer tick.
+        try:
+            self.sample()
+        except Exception:
+            pass
         return _final_tree_bytes(self.local_dir)
 
 
