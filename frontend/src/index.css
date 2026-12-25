@@ -158,6 +158,10 @@
     height: 100%;
     overflow: hidden;
   }
+  #root {
+    position: fixed;
+    inset: 0;
+  }
   html {
     @apply font-sans;
     scrollbar-width: thin;
