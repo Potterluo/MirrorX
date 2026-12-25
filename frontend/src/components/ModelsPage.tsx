@@ -927,7 +927,7 @@ export function ModelsPage({
                             ) : null}
                           </div>
                         ) : (
-                          <p className="ok-line" style={{ color: 'var(--muted)' }}><InfoIcon size={13} />尚未校验</p>
+                          <p className="ok-line" style={{ color: 'var(--artifact-muted)' }}><InfoIcon size={13} />尚未校验</p>
                         )}
                         <div className="actions-row">
                           <Button type="button" size="sm" disabled={activeVerifying} onClick={() => void verify()}>

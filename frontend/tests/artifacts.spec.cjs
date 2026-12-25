@@ -274,6 +274,7 @@ test.describe("MirrorX artifact console", () => {
     await expect(repoDrawer).toBeVisible();
     await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText("amd64");
     await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText(/sha256:a{20,}/);
+    await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText("ascend/vllm-ascend:v0.9.2");
     await expect(repoDrawer.locator("[data-registry-tag='v0.9.1']")).toBeVisible();
     const copyReference = repoDrawer.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "复制镜像名:标签", exact: true });
     const exportReference = repoDrawer.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "导出离线包", exact: true });

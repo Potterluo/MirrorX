@@ -611,16 +611,20 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                           </span>
                         ) : null}
                         {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
-                        <span className="ml-auto flex flex-wrap items-center gap-1.5">
+                        <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                          <code className="min-w-0 break-all font-mono text-[11px] text-muted-foreground" title={`${image.registry}/${image.repository}:${image.tag}`}>
+                            {image.repository}:{image.tag}
+                          </code>
                           <Button
                             type="button"
-                            size="xs"
+                            size="icon-xs"
                             variant="ghost"
-                            className="h-6 gap-1 px-1.5 text-[11px]"
-                            title="复制 镜像名:标签"
+                            className="shrink-0"
+                            aria-label="复制镜像名:标签"
+                            title="复制镜像名:标签"
                             onClick={() => void copyRegistryReference(image)}
                           >
-                            <CopyIcon size={11} />复制镜像名:标签
+                            <CopyIcon size={12} />
                           </Button>
                           <Button type="button" size="xs" variant="outline" onClick={() => { setExportPlatform('__all__'); setExportTarget(image); }}>
                             <DownloadIcon size={11} />导出离线包
