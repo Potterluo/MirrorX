@@ -362,8 +362,9 @@ async def generic_exception_handler(request: Request, exc: Exception):
     from sqlalchemy.exc import OperationalError
 
     if isinstance(exc, OperationalError):
-        from app.database import db_runs_on_network_filesystem
+        from app.database import database_backend, db_runs_on_network_filesystem
 
+        backend = database_backend()
         lower = str(exc).lower()
         io_error = any(
             marker in lower
@@ -371,7 +372,12 @@ async def generic_exception_handler(request: Request, exc: Exception):
         )
         network_fs = db_runs_on_network_filesystem()
         message = "数据库暂时无法访问或正忙，请稍后重试。"
-        if network_fs or io_error:
+        if backend == "postgresql":
+            message = (
+                "PostgreSQL 数据库暂时不可用或连接失败，请检查 DATABASE_URL、网络/防火墙、"
+                "数据库服务状态、磁盘空间以及账号权限后重试。"
+            )
+        elif network_fs or io_error:
             message = (
                 "数据库磁盘访问失败（disk I/O error）：SQLite WAL 不能可靠运行在 NFS/CephFS/SMB 等共享存储上。"
                 "请把 DB_PATH 所在目录（sync.db、-wal、-shm）迁移到节点本地盘或 Docker 原生卷，"
@@ -384,7 +390,7 @@ async def generic_exception_handler(request: Request, exc: Exception):
             content={
                 "error": {
                     "code": "DATABASE_UNAVAILABLE",
-                    "message": message if (network_fs or io_error) else f"{message}如持续出现，请检查 DB_PATH 所在存储卷、磁盘空间或迁移到 Docker 原生卷。",
+                    "message": message if (backend == "postgresql" or network_fs or io_error) else f"{message}如持续出现，请检查 DB_PATH 所在存储卷、磁盘空间或迁移到 Docker 原生卷。",
                 },
                 "request_id": request_id,
             },
@@ -438,19 +444,25 @@ def api_discovery():
 @app.get("/api/health", response_model=HealthResponse, tags=["system"])
 async def health_check_api():
     """Health check endpoint for Kubernetes liveness probes."""
+    from app.database import database_backend
+
     return {
         "status": "ok",
         "version": settings.APP_VERSION,
         "default_target_registry": settings.DEFAULT_TARGET_REGISTRY,
+        "database": database_backend(),
     }
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health_check_root():
     """Health check endpoint for Kubernetes liveness probes."""
+    from app.database import database_backend
+
     return {
         "status": "ok",
         "version": settings.APP_VERSION,
         "default_target_registry": settings.DEFAULT_TARGET_REGISTRY,
+        "database": database_backend(),
     }
 
 
@@ -472,10 +484,10 @@ def readiness_check():
 
     # Check database
     try:
-        from app.database import engine
+        from app.database import database_backend, engine
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        checks["database"] = {"status": "ok"}
+        checks["database"] = {"status": "ok", "backend": database_backend()}
     except Exception as exc:
         checks["database"] = {"status": "failed", "error": str(exc)}
 

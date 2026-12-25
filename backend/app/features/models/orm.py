@@ -49,8 +49,8 @@ class ModelAsset(Base):
     last_checked_at = Column(String(64), nullable=True)
     integrity_counts_json = Column(Text, nullable=True)
     last_check_json = Column(Text, nullable=True)
-    indexed_at = Column(DateTime, nullable=False, default=_utcnow)
-    updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+    indexed_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
 class RegistryImage(Base):
@@ -66,5 +66,5 @@ class RegistryImage(Base):
     platforms_json = Column(Text, nullable=True, default="[]")
     size_bytes = Column(BigInteger, nullable=False, default=0)
     updated_at = Column(String(64), nullable=True)
-    last_seen_at = Column(DateTime, nullable=False, default=_utcnow)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
     source = Column(String(32), nullable=True, default="known")

@@ -25,7 +25,7 @@ class SyncTask(Base):
     status = Column(String(20), nullable=False, default="active", index=True)  # active / paused / completed
     src_tls_verify = Column(Boolean, nullable=False, default=True)
     dest_tls_verify = Column(Boolean, nullable=False, default=True)
-    last_run_time = Column(DateTime, nullable=True)
+    last_run_time = Column(DateTime(timezone=True), nullable=True)
     last_status = Column(String(20), nullable=True, default="")  # success / failed
     # Repo-sync fields (nullable for regular image tasks).
     source_repo = Column(String(500), nullable=True)  # e.g. quay.io/ascend or quay.io/ascend/vllm-ascend
@@ -44,8 +44,8 @@ class SyncTask(Base):
     speed_bps = Column(Float, nullable=True)
     eta_seconds = Column(Integer, nullable=True)
     result_json = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=_utcnow)
-    updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
 
     logs = relationship("SyncLog", back_populates="task", cascade="all, delete-orphan")
 
@@ -77,8 +77,8 @@ class SyncLog(Base):
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     task_id = Column(Integer, ForeignKey("sync_tasks.id"), nullable=False, index=True)
-    started_at = Column(DateTime, nullable=False, default=_utcnow)
-    finished_at = Column(DateTime, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
     status = Column(String(20), nullable=False, default="running")  # running / success / failed
     output = Column(Text, nullable=True, default="")
     error = Column(Text, nullable=True, default="")

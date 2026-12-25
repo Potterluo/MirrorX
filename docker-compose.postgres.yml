@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mirrorx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mirrorx}
+      POSTGRES_DB: mirrorx
+    volumes:
+      - mirrorx-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirrorx -d mirrorx"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  mirrorx:
+    build:
+      context: .
+      args:
+        VERSION: "5.1.0"
+    image: mirrorx:5.1.0
+    ports:
+      - "8080:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # postgres:// and postgresql:// are normalized to the psycopg 3 driver.
+      # URL-encode special characters in POSTGRES_PASSWORD when changing it.
+      DATABASE_URL: postgresql://mirrorx:${POSTGRES_PASSWORD:-mirrorx}@postgres:5432/mirrorx
+      STATE_DIR: /app/data
+      IMAGE_STORE_PATH: /app/data/image-store
+      MODEL_ROOT: /mnt/model
+      LOG_LEVEL: INFO
+      REGISTRY_AUTH_FILE: /etc/skopeo/auth.json
+      # Image search defaults (set false for intranet-only operation):
+      IMAGE_SEARCH_ENABLED: "true"
+      IMAGE_SEARCH_PUBLIC_SOURCES: "true"
+      IMAGE_SEARCH_TLS_VERIFY: "true"
+      IMAGE_SEARCH_TIMEOUT: "8"
+      # Optional model endpoints:
+      # MODEL_HF_ENDPOINT: https://hf-mirror.com
+      # MODEL_HF_DISABLE_XET: "true"
+      # Optional announcement (recommended: mount a directory or ConfigMap):
+      # ANNOUNCEMENT_PATH: /app/announcement/announcement.md
+      # Optional webhook:
+      # WEBHOOK_URL: https://hooks.example.com/mirrorx
+    volumes:
+      - mirrorx-pg-data:/app/data
+      - mirrorx-pg-models:/mnt/model
+      - ./auth.json:/etc/skopeo/auth.json:ro
+    restart: unless-stopped
+
+volumes:
+  mirrorx-pg:
+  mirrorx-pg-data:
+  mirrorx-pg-models:

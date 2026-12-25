@@ -11,7 +11,11 @@ metadata:
 data:
   # SQLite WAL 必须放在节点本地盘或 Docker 原生卷上，禁止放在 NFS/CephFS/SMB。
   # 该目录由下方 db 卷单独挂载到 /app/db；请先把旧库文件迁移到本地盘。
+  # 若改用外部 PostgreSQL：设置下面的 DATABASE_URL，DB_PATH 与 db 卷不再作为数据库使用。
   DB_PATH: "/app/db/sync.db"
+  # DATABASE_URL: "postgresql://mirrorx:password@postgres.example.internal:5432/mirrorx"
+  # 模型任务临时配置/本地日志目录（与数据库类型无关）：
+  STATE_DIR: "/app/data"
   # 镜像离线包等大文件可以放共享存储（/app/data 可以位于 NFS/CephFS）。
   IMAGE_STORE_PATH: "/app/data/image-store"
   # 可选公告：推荐挂载目录（ConfigMap 或 hostPath 目录），不要用 hostPath type: File

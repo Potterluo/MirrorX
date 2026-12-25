@@ -199,6 +199,8 @@ export interface HealthResponse {
   version: string;
   /** Default target registry prefix (from DEFAULT_TARGET_REGISTRY env). */
   default_target_registry?: string;
+  /** Active database backend: sqlite (default) or postgresql. */
+  database?: 'sqlite' | 'postgresql' | string;
 }
 
 export interface CronDescribeResponse {

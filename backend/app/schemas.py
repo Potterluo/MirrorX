@@ -44,12 +44,14 @@ class HealthResponse(BaseModel):
     default_target_registry: str = Field(
         description="Default target registry prefix for the UI form and Agent API fallback",
     )
+    database: str | None = Field(default=None, description="Active database backend: sqlite or postgresql")
 
 
 class ReadinessCheck(BaseModel):
     status: str = Field(description="ok, stopped, not_found, or failed")
     version: str | None = None
     error: str | None = None
+    backend: str | None = None
 
 
 class ReadinessResponse(BaseModel):

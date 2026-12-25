@@ -27,6 +27,18 @@ class Settings(BaseSettings):
 
     # Database
     DB_PATH: str = "data/sync.db"
+    # Empty = built-in SQLite at DB_PATH. Set a PostgreSQL URL to use PG, e.g.
+    # postgresql://mirrorx:secret@postgres:5432/mirrorx (psycopg 3 driver is
+    # selected automatically). SQLite remains the zero-config default.
+    DATABASE_URL: str = ""
+    DATABASE_POOL_SIZE: int = 5
+    DATABASE_MAX_OVERFLOW: int = 10
+    DATABASE_POOL_TIMEOUT: int = 30
+    DATABASE_POOL_RECYCLE: int = 1800
+    DATABASE_CONNECT_TIMEOUT: int = 10
+    # Local directory for model task config/log files and other runtime state
+    # that is not stored in the database (independent of SQLite/PostgreSQL).
+    STATE_DIR: str = "data"
 
     # Logging
     LOG_LEVEL: str = "INFO"

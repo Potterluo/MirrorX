@@ -61,8 +61,8 @@ def upgrade() -> None:
         sa.Column("last_checked_at", sa.String(length=64), nullable=True),
         sa.Column("integrity_counts_json", sa.Text(), nullable=True),
         sa.Column("last_check_json", sa.Text(), nullable=True),
-        sa.Column("indexed_at", sa.DateTime(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("indexed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("root_id", "dir_name", name="uq_model_assets_root_dir"),
     )
@@ -84,8 +84,8 @@ def upgrade() -> None:
         sa.Column("blobs", sa.Integer(), nullable=True),
         sa.Column("task_id", sa.Integer(), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
-        sa.Column("finished_at", sa.DateTime(), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("bundle_name"),
     )
@@ -104,7 +104,7 @@ def upgrade() -> None:
         sa.Column("platforms_json", sa.Text(), nullable=True),
         sa.Column("size_bytes", sa.BigInteger(), nullable=False, server_default="0"),
         sa.Column("updated_at", sa.String(length=64), nullable=True),
-        sa.Column("last_seen_at", sa.DateTime(), nullable=False),
+        sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("source", sa.String(length=32), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )

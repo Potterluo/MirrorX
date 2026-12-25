@@ -146,7 +146,8 @@ async def run_model_pull(task, ctx) -> dict:
         return {"success": False, "error": "目标目录已存在且不是模型库受管下载目录，拒绝覆盖。"}
     _write_marker(target, task.id)
     primary, endpoints = _endpoints_for(provider, token)
-    config_dir = Path(settings.DB_PATH).resolve().parent / "task_configs"
+    state_dir = Path(settings.STATE_DIR).resolve()
+    config_dir = state_dir / "task_configs"
     config_dir.mkdir(parents=True, exist_ok=True)
     config_path = config_dir / f"{task.id}.json"
     config = {
@@ -163,7 +164,7 @@ async def run_model_pull(task, ctx) -> dict:
         "max_workers": 4,
         "disable_xet": bool(settings.MODEL_HF_DISABLE_XET),
     }
-    log_path = Path(settings.DB_PATH).resolve().parent / "logs" / f"model-{task.id}.log"
+    log_path = state_dir / "logs" / f"model-{task.id}.log"
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:

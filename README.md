@@ -56,6 +56,31 @@ SQLite 单写者约束，hostPath 数据持久化；不要水平扩容）。mani
 
 > **SQLite 存储卷注意**：SQLite WAL 数据库必须放在容器可写的**节点本地盘 / Docker 命名卷**上，不要放在 NFS/NFSv4、CephFS、SMB/CIFS（也包括 Linux 上的共享存储挂载、Windows/macOS 的宿主机 bind mount）。WAL 的 `-shm` 文件/字节锁在共享文件系统上不可靠，高并发读写时可能间歇性报 `disk I/O error` 或 `unable to open database file`，表现为任务列表、Registry、模型库随机 500。本机部署使用 `-v mirrorx-db:/app/db -e DB_PATH=/app/db/sync.db`；`backend/data` 的宿主机 bind mount 只放镜像包文件、模型文件和备份。K8s 请把 `DB_PATH` 指向本地盘目录、把 `IMAGE_STORE_PATH` 放在共享存储，并把旧的 `sync.db`（含 `-wal`/`-shm`，建议先停 Pod 或使用 `sqlite3 .backup`）迁到本地盘；服务启动时如检测到数据库位于网络文件系统会打印 `SQLITE NETWORK STORAGE WARNING` 警告。迁移/备份时先停容器再复制 `/app/db/sync.db`（可用 `docker cp mirrorx:/app/db/sync.db ...`），或使用 `sqlite3 .backup`。
 
+### PostgreSQL（可选）
+
+MirrorX 默认仍使用 SQLite；设置 `DATABASE_URL` 即切换到 PostgreSQL（驱动为 psycopg 3，已包含在 `requirements.txt` 中；`postgres://` 和 `postgresql://` 都会被规范化为 `postgresql+psycopg://`）：
+
+```bash
+docker run -d --name mirrorx -p 8080:80 \
+  -e DATABASE_URL='postgresql://mirrorx:mirrorx@postgres:5432/mirrorx' \
+  -e STATE_DIR=/app/data \
+  -v mirrorx-models:/mnt/model \
+  -v mirrorx-image-store:/app/data/image-store \
+  -v ./auth.json:/etc/skopeo/auth.json:ro \
+  ghcr.io/ucm-system/mirrorx:latest
+```
+
+也可以直接使用仓库里的示例（包含 PostgreSQL 16 和健康检查）：
+
+```bash
+docker compose -f docker-compose.postgres.yml up -d --build
+```
+
+- **初始化**：全新 PostgreSQL 数据库由 `backend/app/sql/postgresql_schema.sql` 的原生 PostgreSQL DDL 创建（`SERIAL` 主键、`TIMESTAMP WITH TIME ZONE`、`CREATE INDEX`），随后由 Alembic stamp 到 head；已有 `alembic_version` 的数据库会自动跑 Alembic 迁移，从空库执行 `alembic upgrade head` 也可以完成全量升级（初始迁移可自举）。
+- **切换后端**：健康接口 `GET /api/health` 返回 `database: "sqlite" | "postgresql"`，`/api/ready` 的 `checks.database.backend` 同样给出当前后端；使用 PostgreSQL 时 `DB_PATH`/`SQLITE NETWORK STORAGE WARNING` 不再参与数据库存储（`DB_PATH` 仅用于 SQLite）。`STATE_DIR` 是模型任务配置和本地日志目录，默认 `data`，与数据库后端无关。
+- **迁移/连接池**：设置 `DATABASE_URL` 后可用 `cd backend && alembic upgrade head` 手动迁移；连接池参数见 `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` / `DATABASE_POOL_TIMEOUT` / `DATABASE_POOL_RECYCLE` / `DATABASE_CONNECT_TIMEOUT`。PostgreSQL 会话时区固定为 UTC，时间列使用 `timestamptz`。
+- **从 SQLite 迁移数据**：支持新库自动建表；如果已有大量 SQLite 数据需要搬到 PostgreSQL，请先停写入，使用 `sqlite3 db.sqlite .dump`/ETL 工具按表导入（保留原 `id` 后调整各 `SERIAL` 序列到 `MAX(id)`）；不要在两者混写。
+
 ## API 与 Agent 快速开始
 
 All-in-one 示例中服务源为 `http://localhost:8080`；直接启动后端开发服务器时改用
@@ -131,7 +156,10 @@ Agent 导入默认跳过源/目标 TLS 验证，生产环境应优先通过常�
 | `REGISTRY_CATALOG_EXCLUDE_REPOSITORIES` | `*/cache` | 目录浏览中要隐藏的仓库名 glob（逗号/空白分隔，`*` 可跨 `/`，`?` 匹配单字符，大小写不敏感；设为空串关闭）。参考 Argus：默认隐藏 Harbor/buildkit 构建缓存仓库 `.../cache`，其 64 位 sha256 标签不是可拉取版本；被过滤仓库不占仓库/标签上限，也不出现在刷新与浏览结果中 |
 | `WEBHOOK_URL` | 空 | 同步失败 Webhook 通知 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `600` | 每客户端 IP 的进程内滑动窗口限流 |
-| `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置 |
+| `LOG_LEVEL` / `DB_PATH` / `CORS_ORIGINS` | INFO / `data/sync.db` / `*` | 常规配置；`DB_PATH` 仅在 SQLite 模式（未设置 `DATABASE_URL`）下作为数据库文件路径 |
+| `DATABASE_URL` | 空 | 空 = 使用 `DB_PATH` 的 SQLite；设置 PostgreSQL DSN 即切换 PostgreSQL（如 `postgresql://mirrorx:password@postgres:5432/mirrorx`；`postgres://`/`postgresql://` 自动使用 psycopg 3 驱动） |
+| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` / `DATABASE_POOL_TIMEOUT` / `DATABASE_POOL_RECYCLE` / `DATABASE_CONNECT_TIMEOUT` | `5` / `10` / `30` / `1800` / `10` | PostgreSQL 连接池大小、溢出连接数、获取连接超时（秒）、连接回收秒数与连接超时（秒）；SQLite 模式忽略 |
+| `STATE_DIR` | `data` | 模型任务临时配置/本地日志目录（与数据库后端无关；容器中通常是 `/app/data`，建议持久化或可写） |
 | `ANNOUNCEMENT_PATH` | 空 | 可选 Markdown 公告/教程文件路径（容器内路径；推荐挂载目录，见下方「公告文件挂载」）。每次请求直接读取容器内文件，不做进程内缓存；配置且文件可读时，顶栏显示「公告」按钮，弹窗用 Markdown 渲染（支持 GFM 表格/任务列表/代码块，原始 HTML 不执行）；为空、缺失或超过 2MB 时不显示 |
 | `MODEL_ROOT` | 空（禁用） | 本地模型库根目录；需可读，下载任务还需可写。生产建议挂载到 `/mnt/model` |
 | `MODEL_HF_ENDPOINT` / `MODEL_HF_FALLBACK_ENDPOINTS` / `MODEL_MODELSCOPE_ENDPOINT` | 空（官方端点） | 模型下载与在线发现的上游端点 / 镜像回退端点；`MODEL_HF_FALLBACK_ENDPOINTS=none` 可显式关闭回退 |
