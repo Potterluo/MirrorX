@@ -227,10 +227,10 @@ test.describe("MirrorX artifact console", () => {
 
     await page.getByRole("tab", { name: /Registry 浏览/ }).click();
     await expect(page.getByText("ascend/vllm-ascend").first()).toBeVisible();
-    await page.getByRole("button", { name: "刷新 Registry 目录与标签" }).click();
+    await page.getByRole("button", { name: "刷新目录", exact: true }).click();
     await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/registries/refresh")).toBe(true);
-    await expect(page.getByText(/已检查 1 个受管 Registry，发现 1 个仓库/)).toBeVisible();
-    await expect(page.getByText(/已过滤 1 个构建缓存仓库/)).toBeVisible();
+    await expect(page.getByText(/刷新完成：发现 1 个仓库，更新 2 个标签/)).toBeVisible();
+    await expect(page.getByText(/已隐藏 1 个缓存仓库/)).toBeVisible();
     await expect(page.getByText("ascend/new-repo").first()).toBeVisible();
     await page.locator("table.ledger tbody tr").filter({ hasText: "ascend/vllm-ascend" }).getByRole("button", { name: "同步", exact: true }).click();
     const syncDialog = page.getByRole("dialog", { name: "新建镜像摆渡任务" });
@@ -367,7 +367,7 @@ test.describe("MirrorX artifact console", () => {
     await page.getByRole("tab", { name: "Registry 浏览" }).click();
     await expect(page.getByText(/MANAGED_REGISTRIES/).first()).toBeVisible();
     await expect(page.getByText("受管", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("仅受管配置", { exact: true })).toBeVisible();
+    await expect(page.getByText("仅显示已配置", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
     await expect(page.locator("footer")).toBeVisible();
   });

@@ -244,29 +244,23 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       const result = await apiClient.refreshRegistries(registry);
       const checked = result.registries_checked;
       const discovered = result.discovered_repositories;
-      const parts: string[] = [];
-      if (typeof checked === 'number') parts.push(`已检查 ${checked} 个受管 Registry`);
-      if (typeof discovered === 'number') parts.push(`发现 ${discovered} 个仓库`);
-      parts.push(`更新 ${result.refreshed} 个标签`);
-      let notice = parts.join('，');
+      const repoCount = typeof discovered === 'number' ? discovered : 0;
+      let notice = `刷新完成：发现 ${repoCount} 个仓库，更新 ${result.refreshed} 个标签。`;
       if ((checked ?? 0) === 0) {
-        notice += '。当前 Registry 未加入 MANAGED_REGISTRIES，无法刷新目录。';
+        notice = '当前 Registry 不在 MANAGED_REGISTRIES 中。';
       } else if (result.errors.length) {
         const first = result.errors[0];
-        const scope = first.registry || first.repository || '';
-        notice += `；${result.errors.length} 项失败${scope ? `（${scope}：${first.error}）` : `（${first.error}）`}`;
-        if ((discovered ?? 0) === 0) {
-          notice += '。未发现可枚举的仓库：当前 Registry 可能不支持 Registry v2 _catalog / Harbor API，或鉴权失败；请检查 auth.json 或上方错误。';
-        }
-      } else if ((discovered ?? 0) === 0) {
-        notice += '。该 Registry 当前没有可枚举的镜像。';
+        notice += `刷新出错：${first.error}`;
+        if (repoCount === 0) notice += ' 请检查地址、网络或账号。';
+      } else if (repoCount === 0) {
+        notice = '刷新完成，没有找到镜像。';
       }
       if ((result.excluded_repositories ?? 0) > 0) {
-        notice += `；已过滤 ${result.excluded_repositories} 个构建缓存仓库（默认 */cache）。`;
+        notice += ` 已隐藏 ${result.excluded_repositories} 个缓存仓库。`;
       }
       setRegistryNotice(notice);
-      if (result.errors.length) toast.error(`部分 Registry 刷新失败：${result.errors[0].error}`);
-      else toast.success('Registry 目录与标签已刷新');
+      if (result.errors.length) toast.error(`刷新失败：${result.errors[0].error}`);
+      else toast.success('已刷新');
       setReloadTick((value) => value + 1);
     } catch (error) {
       toast.error(messageOf(error, '刷新 Registry 缓存失败。'));
@@ -404,10 +398,10 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
           <div className="stat-line">
             <span className="stat"><b>{registries.length}</b>受管 Registry</span><span className="divider">·</span>
             <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b>已发现镜像</span>
-            <span className="chip chip-outline"><ServerIcon size={11} />仅受管配置</span>
+            <span className="chip chip-outline"><ServerIcon size={11} />仅显示已配置</span>
           </div>
           <p className="panel-note mb-3">
-            只读展示 <code className="font-mono">MANAGED_REGISTRIES</code> 受管 Registry 中发现的仓库与标签，不再合并任务 / 离线包的已知引用。刷新会从受管 Registry 发现镜像：支持 Registry v2 <code className="font-mono">_catalog</code> 与 Harbor API v2.0；Harbor 的私有项目需在 <code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）配置凭据。可直接从镜像行「导出离线包」，无需先同步。
+            这里只显示 <code className="font-mono">MANAGED_REGISTRIES</code> 中的 Registry。刷新可读取镜像列表；Harbor 私有项目请先在 <code className="font-mono">auth.json</code> 填写账号。导出离线包不用先同步。
           </p>
           {registryNotice ? <p className="panel-note" style={{ marginBottom: 8 }}>{registryNotice}</p> : null}
           {lastRegistryExport ? (
@@ -418,13 +412,13 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
           ) : null}
           {registryError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{registryError}</span></div> : null}
           <div className="toolbar">
-            <span className="toolbar-label">当前受管 Registry</span>
+            <span className="toolbar-label">当前 Registry</span>
             <span className="chip chip-blue"><ServerIcon size={11} />{registry || '—'}</span>
             <span style={{ flex: 1 }} />
-            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="从当前受管 Registry 发现仓库与标签（Registry v2 _catalog / Harbor API v2.0）" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新 Registry 目录与标签</Button>
+            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="读取当前 Registry 的仓库和标签" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新目录</Button>
           </div>
           {registries.length === 0 ? (
-            <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有受管 Registry</strong><p>请先在 <code className="font-mono">MANAGED_REGISTRIES</code> 中配置需要浏览的 Registry（如 Harbor），然后刷新目录。</p></div>
+            <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有配置 Registry</strong><p>在 <code className="font-mono">MANAGED_REGISTRIES</code> 里添加要浏览的地址。</p></div>
           ) : (
             <div className="registry-layout">
               <aside className="registry-list" aria-label="Registry 列表">
@@ -453,7 +447,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
               </aside>
               <div>
                 {registryLoading && registryImages.length === 0 ? (
-                  <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取 Registry 镜像…</strong></div>
+                  <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取镜像…</strong></div>
                 ) : registryImages.length ? (
                   <div className="table-wrap">
                     <table className="ledger" style={{ minWidth: 820 }}>
@@ -476,9 +470,9 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                   </div>
                 ) : (
                   currentRegistry?.configured && currentRegistry.count === 0 ? (
-                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有发现这个 Registry 的镜像</strong><p>点击上方「刷新 Registry 目录与标签」：支持 Registry v2 _catalog 的会列出仓库与标签，Harbor 会通过 API v2.0 浏览项目、仓库与标签。若接口不支持或鉴权失败，会在刷新结果中提示。</p></div>
+                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有镜像</strong><p>点「刷新目录」读取这个 Registry 的仓库和标签。</p></div>
                   ) : (
-                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有匹配的镜像</strong><p>调整搜索关键词或切换到其他受管 Registry；也可以刷新当前 Registry 的目录与标签。</p></div>
+                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>没有匹配的镜像</strong><p>换个关键词，或切换到其他 Registry。</p></div>
                   )
                 )}
               </div>
