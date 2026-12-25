@@ -283,7 +283,7 @@ def test_modelscope_limit_10_uses_only_the_official_trend():
 
 
 @pytest.mark.parametrize("limit", [20, 30])
-def test_modelscope_large_limit_supplements_by_downloads_without_duplicates(limit):
+def test_modelscope_large_limit_supplements_by_recent_stars_without_duplicates(limit):
     official = [_ms_card(i) for i in range(10)]
     hot = [_ms_card(i, prefix="hot") for i in range(limit + 5)]
     # The downloads-ranked list repeats official and hot entries.
@@ -302,16 +302,16 @@ def test_modelscope_large_limit_supplements_by_downloads_without_duplicates(limi
     assert len(fake.put_calls) == 1
     url, payload = fake.put_calls[0]
     assert url == "https://ms.test/api/v1/dolphin/models"
-    assert payload["SortBy"] == "DownloadsCount"
-    assert payload["PageSize"] == limit
+    assert payload["SortBy"] == "StarsCount"
+    assert payload["PageSize"] == max(limit * 2, 50)
     assert payload["PageNumber"] == 1
     assert payload["Name"] == ""
     assert result["limit"] == limit and result["provider"] == "modelscope"
     assert result["supplemented"] is True and result["official_limit"] == 10
     assert result["source"]["supplemented"] is True
     assert result["source"]["official_count"] == 10
-    assert result["source"]["supplement_sort"] == "downloads"
-    assert "Top 10" in result["notice"] and "下载量" in result["notice"]
+    assert result["source"]["supplement_sort"] == "stars"
+    assert "Top 10" in result["notice"] and "收藏热度" in result["notice"]
     assert "errors" not in result
 
 
@@ -329,7 +329,7 @@ def test_modelscope_supplement_failure_keeps_the_official_top10():
     assert len(result["errors"]) == 1
     assert result["errors"][0]["provider"] == "modelscope"
     assert "ModelScope" in result["errors"][0]["message"]
-    assert "Top 10" in result["notice"] and "下载量" in result["notice"]
+    assert "Top 10" in result["notice"] and "收藏热度" in result["notice"]
     assert len(fake.put_calls) == 1
 
 

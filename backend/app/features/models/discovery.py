@@ -38,6 +38,7 @@ LEADERBOARD_MIN_LIMIT = 1
 LEADERBOARD_MAX_LIMIT = 30
 HF_OFFICIAL_TREND_LIMIT = 10
 MS_OFFICIAL_TREND_LIMIT = 10
+MS_SUPPLEMENT_RECENT_DAYS = 365
 
 TASK_LABELS: dict[str, str] = {
     "text-generation": "文本生成",
@@ -650,17 +651,42 @@ class DiscoveryService:
             errors: list[dict[str, str]] = []
             if limit > MS_OFFICIAL_TREND_LIMIT and len(items) < limit:
                 try:
-                    extra_items = self._ms_query("", "DownloadsCount", limit)
+                    # All-time DownloadsCount is dominated by old iic models. Fill
+                    # the remainder with recently updated, high-star models instead
+                    # so the board stays diverse and current.
+                    extra_items = self._ms_query("", "StarsCount", max(limit * 2, 50))
                 except Exception as exc:
                     # The official board stays usable even when the ranking
                     # supplement request fails.
                     extra_items = []
                     errors.append({"provider": "modelscope", "message": _error_text("modelscope", exc)})
+                official_timestamps: list[float] = []
+                for item in items:
+                    raw_updated = item.get("updated_at")
+                    if not raw_updated:
+                        continue
+                    try:
+                        official_timestamps.append(
+                            datetime.fromisoformat(str(raw_updated).replace("Z", "+00:00")).timestamp()
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                reference_ts = max(official_timestamps) if official_timestamps else time.time()
+                cutoff_ts = reference_ts - MS_SUPPLEMENT_RECENT_DAYS * 86400
                 for raw in extra_items:
                     if len(items) >= limit:
                         break
                     item = normalize_modelscope(raw)
                     if item is None:
+                        continue
+                    raw_updated = item.get("updated_at")
+                    if not raw_updated:
+                        continue
+                    try:
+                        updated_ts = datetime.fromisoformat(str(raw_updated).replace("Z", "+00:00")).timestamp()
+                    except (TypeError, ValueError):
+                        continue
+                    if updated_ts < cutoff_ts:
                         continue
                     dedupe_key = (item["provider"], item["id"])
                     if dedupe_key in seen:
@@ -675,7 +701,7 @@ class DiscoveryService:
                 "official_limit": MS_OFFICIAL_TREND_LIMIT,
                 "official_count": official_count,
                 "supplemented": supplemented,
-                "supplement_sort": "downloads" if limit > MS_OFFICIAL_TREND_LIMIT else None,
+                "supplement_sort": "stars" if limit > MS_OFFICIAL_TREND_LIMIT else None,
             }
             result: dict[str, Any] = {
                 "provider": "modelscope",
@@ -739,11 +765,11 @@ class DiscoveryService:
             if limit > MS_OFFICIAL_TREND_LIMIT:
                 count = len(result.get("items") or [])
                 if result.get("errors"):
-                    notice = "ModelScope 官方趋势仅提供 Top 10，按下载量补足热门模型失败，已保留官方趋势结果。"
+                    notice = "ModelScope 官方趋势仅提供 Top 10，按近期收藏热度补足热门模型失败，已保留官方趋势结果。"
                 elif result.get("supplemented"):
-                    notice = "ModelScope 官方趋势仅提供 Top 10，其余按下载量补足。"
+                    notice = "ModelScope 官方趋势仅提供 Top 10，其余按近期收藏热度补足。"
                 else:
-                    notice = f"ModelScope 官方趋势仅提供 Top 10，按下载量补足后当前仅返回 {count}/{limit} 条可用模型。"
+                    notice = f"ModelScope 官方趋势仅提供 Top 10，按近期收藏热度补足后当前仅返回 {count}/{limit} 条可用模型。"
                 result["notice"] = _join_notices(result.get("notice"), notice)
         else:
             raise DiscoveryError("未知的模型来源。")
