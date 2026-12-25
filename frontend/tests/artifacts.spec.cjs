@@ -184,6 +184,8 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByRole("region", { name: "ModelScope 官方趋势" })).toBeVisible();
     await page.getByRole("tab", { name: /在线搜索/ }).click();
     await expect(page).toHaveURL(/#\/models\/search$/);
+    await expect(page.getByRole("button", { name: "Qwen", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "vllm-ascend", exact: true })).toHaveCount(0);
     await page.getByPlaceholder("搜索在线模型：名称、组织或任务…").fill("qwen-search");
     await expect(page.getByText("Qwen/qwen-search").first()).toBeVisible();
     await page.getByRole("button", { name: "下载到模型库" }).first().click();
@@ -307,6 +309,12 @@ test.describe("MirrorX artifact console", () => {
     await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
     await expect(page.getByRole("tab", { name: "镜像搜索" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByLabel("搜索镜像仓库")).toHaveCount(0);
+    for (const term of ["vllm-ascend", "vllm", "sglang", "cann", "torch", "python"]) {
+      await expect(page.getByRole("button", { name: term, exact: true })).toBeVisible();
+    }
+    await page.getByRole("button", { name: "python", exact: true }).click();
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/images/search" && req.search.includes("q=python"))).toBe(true);
+    await expect(page.getByPlaceholder("搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…")).toHaveValue("python");
     await page.getByPlaceholder("搜索镜像：Docker Hub、Quay、GHCR 或已配置来源…").fill("nginx");
     await expect.poll(() => state.requests.some((req) => req.path === "/api/images/search" && req.search.includes("q=nginx"))).toBe(true);
     const result = page.locator('[data-image-ref="docker.io/library/nginx"]');

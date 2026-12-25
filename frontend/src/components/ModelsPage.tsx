@@ -92,10 +92,7 @@ const DEFAULT_REVISION = (provider: Provider) => (provider === 'huggingface' ? '
 /** Radix Select 不接受空字符串作为 value，用哨兵值表示「全部」。 */
 const ALL_FILTER_VALUE = '__all__';
 /** 在线搜索页签空关键词时的快捷词。 */
-const QUICK_SEARCH_TERMS = [
-  'Qwen', 'DeepSeek', 'Llama', 'Mistral', 'Gemma', 'GLM',
-  'vllm-ascend', 'vllm', 'sglang', 'cann', 'torch', 'python',
-] as const;
+const QUICK_SEARCH_TERMS = ['Qwen', 'DeepSeek', 'Llama', 'Mistral', 'Gemma', 'GLM'] as const;
 
 /**
  * 热榜页签的本地过滤：只在已加载的热榜条目上按名称 / 仓库 / 组织（author）/

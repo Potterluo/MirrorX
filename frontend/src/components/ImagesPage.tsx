@@ -34,6 +34,7 @@ interface ImagesPageProps {
   search: string;
   tab: ImagesTab;
   onTabChange: (tab: ImagesTab) => void;
+  onSearchChange?: (value: string) => void;
   openExportTick?: number;
   /** Open the task ledger on the export task created for a bundle. */
   onViewTask?: (taskId: number, sourceRef: string) => void;
@@ -125,7 +126,7 @@ function SyncDialog({
   );
 }
 
-export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTask }: ImagesPageProps) {
+export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExportTick, onViewTask }: ImagesPageProps) {
   const queryClient = useQueryClient();
   const activeTab: ImagesTab = tab === 'local' || tab === 'registry' ? tab : 'search';
   const bundleQuery = activeTab === 'local' ? search : '';
@@ -290,6 +291,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTas
             layout="page"
             enableExport
             exportDisabled={!storeEnabled}
+            onQueryChange={onSearchChange}
             onExport={() => {
               void queryClient.invalidateQueries({ queryKey: taskKeys.all });
               void queryClient.invalidateQueries({ queryKey: taskKeys.stats() });

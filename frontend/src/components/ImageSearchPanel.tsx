@@ -47,7 +47,7 @@ import type { ImageAvailabilitySource, ImageSearchItem, SyncTask } from '@/types
 // One backend request fetches the largest page supported by the API. The Web
 // UI then filters the loaded results by source locally; it never paginates.
 const RESULT_BATCH_SIZE = 50;
-const QUICK_QUERIES = ['vllm-ascend', 'vllm', 'sglang', 'cann', 'torch'];
+const QUICK_QUERIES = ['vllm-ascend', 'vllm', 'sglang', 'cann', 'torch', 'python'];
 const EXTERNAL_SEARCH_DEBOUNCE_MS = 350;
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const UNKNOWN_LATENCY = Number.POSITIVE_INFINITY;
@@ -318,12 +318,15 @@ export function ImageSearchPanel({
   enableExport = false,
   exportDisabled = false,
   onExport,
+  onQueryChange,
 }: {
   onPick: (image: string) => void;
   /** When defined, the parent's search input drives this panel. */
   externalQuery?: string;
-  /** Embedded mode: hide the internal query bar and quick-query buttons. */
+  /** Embedded mode: hide the internal query bar (quick searches stay available). */
   hideSearchBar?: boolean;
+  /** Embedded page mode: update the parent's top search input when a quick query is clicked. */
+  onQueryChange?: (query: string) => void;
   /** `page` uses natural document flow and compact result cards; the default keeps the upstream task-dialog layout. */
   layout?: 'dialog' | 'page';
   /** Show the offline export section after an image is selected (ImagesPage only). */
@@ -889,21 +892,22 @@ export function ImageSearchPanel({
                 {hideSearchBar ? '搜索镜像' : '搜索公共镜像目录'}
               </div>
               <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">输入镜像名或组织名，例如 nginx、pytorch。</p>
-              {!hideSearchBar ? (
-                <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                  {QUICK_QUERIES.map((quick) => (
-                    <Button
-                      key={quick}
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => runSearch(quick)}
-                    >
-                      {quick}
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
+              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                {QUICK_QUERIES.map((quick) => (
+                  <Button
+                    key={quick}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => {
+                      if (onQueryChange && externalQuery !== undefined) onQueryChange(quick);
+                      else runSearch(quick);
+                    }}
+                  >
+                    {quick}
+                  </Button>
+                ))}
+              </div>
             </div>
           )}
         </div>

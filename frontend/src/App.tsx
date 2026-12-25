@@ -634,6 +634,7 @@ export default function App() {
           <ImagesPage
             search={imageSearch}
             tab={imageTab}
+            onSearchChange={setImageSearch}
             onTabChange={(next) => {
               setImageTab(next);
               navigate('images', next === 'registry' ? 'registry' : next === 'local' ? 'local' : '');
