@@ -338,6 +338,6 @@ export const apiClient = {
     const qs = params.toString();
     return request(`/registries/${encodeURIComponent(registry)}/images${qs ? `?${qs}` : ''}`);
   },
-  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { registry?: string; repository?: string; error: string }[]; repositories: number; registries_checked?: number; discovered_repositories?: number }> =>
+  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { registry?: string; repository?: string; error: string }[]; repositories: number; registries_checked?: number; discovered_repositories?: number; skipped_known_repositories?: number }> =>
     request(`/registries/refresh${registry ? `?registry=${encodeURIComponent(registry)}` : ''}`, { method: 'POST' }),
 };

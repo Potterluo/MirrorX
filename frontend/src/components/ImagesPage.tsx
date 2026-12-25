@@ -225,7 +225,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTas
     setRefreshingRegistry(true);
     setRegistryNotice('');
     try {
-      const result = await apiClient.refreshRegistries();
+      const result = await apiClient.refreshRegistries(registry);
       const checked = result.registries_checked;
       const discovered = result.discovered_repositories;
       const parts: string[] = [];
@@ -242,6 +242,9 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTas
         }
       } else if ((discovered ?? 0) === 0) {
         notice += '。未发现可枚举的仓库，仅显示已知引用。';
+      }
+      if ((result.skipped_known_repositories ?? 0) > 0) {
+        notice += `；已知引用较多，本次每个 Registry 仅逐个刷新最新 8 个仓库的标签（另有 ${result.skipped_known_repositories} 个使用缓存）。`;
       }
       setRegistryNotice(notice);
       if (result.errors.length) toast.error(`部分 Registry 刷新失败：${result.errors[0].error}`);

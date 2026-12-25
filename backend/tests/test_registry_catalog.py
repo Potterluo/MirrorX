@@ -1159,7 +1159,8 @@ def test_refresh_api_returns_new_fields_and_browser_lists_catalog(client, db_ses
     response = client.post("/api/registries/refresh")
     assert response.status_code == 200
     payload = response.json()
-    assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories"}
+    assert set(payload) == {"refreshed", "errors", "repositories", "registries_checked", "discovered_repositories", "skipped_known_repositories"}
+    assert payload["skipped_known_repositories"] == 0
     assert payload["refreshed"] == 4  # 2 skopeo + 2 catalog
     assert payload["errors"] == [{"registry": "known.example.com", "error": "HTTP 401"}]
     assert payload["repositories"] == 2

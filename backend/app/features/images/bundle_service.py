@@ -447,9 +447,22 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
 
     refreshed = 0
     errors: list[dict[str, str]] = []
+    # A Registry with many known references (e.g. Docker Hub in the main DB)
+    # must not turn one refresh click into hundreds of sequential skopeo
+    # calls. Catalog discovery (below) still covers every repository on
+    # registries that support it; for the others only the newest handful of
+    # known repositories have their tags refreshed per click.
+    max_known_refresh = 8
+    attempted_per_registry: dict[str, int] = {}
+    skipped_known_repositories = 0
     for repo_ref in repos:
+        reg_key = repos[repo_ref]
+        if attempted_per_registry.get(reg_key, 0) >= max_known_refresh:
+            skipped_known_repositories += 1
+            continue
+        attempted_per_registry[reg_key] = attempted_per_registry.get(reg_key, 0) + 1
         try:
-            if _is_local_registry(repos[repo_ref]):
+            if _is_local_registry(reg_key):
                 # Local registry v2 instances normally serve plain HTTP.
                 tags = await list_tags(repo_ref, tls_verify=False)
             else:
@@ -513,4 +526,5 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
         "repositories": len(touched_repo_refs),
         "registries_checked": registries_checked,
         "discovered_repositories": discovered_repositories,
+        "skipped_known_repositories": skipped_known_repositories,
     }
