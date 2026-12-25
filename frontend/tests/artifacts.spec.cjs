@@ -148,10 +148,10 @@ test.describe("MirrorX artifact console", () => {
     await page.goto("/#/tasks");
     await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
     await page.getByRole("button", { name: "镜像", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "镜像", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /镜像搜索/ })).toBeVisible();
     await expect(page).toHaveURL(/#\/images$/);
     await page.getByRole("button", { name: "模型", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /在线搜索/ })).toBeVisible();
     await expect(page).toHaveURL(/#\/models$/);
     await page.getByRole("button", { name: "摆渡任务", exact: true }).click();
     const search = page.getByPlaceholder("搜索任务：镜像、模型或仓库…");
@@ -178,7 +178,7 @@ test.describe("MirrorX artifact console", () => {
   test("model library drawer binds upstream and completes a verification task", async ({ page }) => {
     const state = await mockApi(page);
     await page.goto("/#/models/library");
-    await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /本地模型库/ })).toHaveAttribute("aria-selected", "true");
     const modelTabs = (await page.getByRole("tab").allInnerTexts()).map((name) => name.replace(/\d+/g, "").trim());
     expect(modelTabs).toEqual(["在线搜索", "热榜", "本地模型库"]);
     await expect(page.getByText("Qwen3-Demo").first()).toBeVisible();
@@ -357,7 +357,7 @@ test.describe("MirrorX artifact console", () => {
   test("image search tab is driven by the top search input and calls the live image search API", async ({ page }) => {
     const state = await mockApi(page);
     await page.goto("/#/images");
-    await expect(page.getByRole("heading", { name: "镜像", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /镜像搜索/ })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("button", { name: "新任务", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "新任务", exact: true }).click();
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
@@ -409,6 +409,6 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText("双平台热榜", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: /模型库/ }).first().click();
     await expect(page).toHaveURL(/#\/models\/library$/);
-    await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /本地模型库/ })).toHaveAttribute("aria-selected", "true");
   });
 });

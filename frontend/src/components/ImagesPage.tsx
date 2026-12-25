@@ -452,11 +452,6 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
 
   return (
     <div className="view">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">镜像</h1>
-        </div>
-      </div>
       <div className="subtabs" role="tablist" aria-label="镜像视图">
         <button type="button" role="tab" aria-selected={activeTab === 'search'} className={`subtab ${activeTab === 'search' ? 'is-active' : ''}`} onClick={() => onTabChange('search')}>镜像搜索</button>
         <button type="button" role="tab" aria-selected={activeTab === 'registry'} className={`subtab ${activeTab === 'registry' ? 'is-active' : ''}`} onClick={() => onTabChange('registry')}>Registry 浏览</button>

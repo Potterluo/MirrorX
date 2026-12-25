@@ -559,10 +559,7 @@ export function ModelsPage({
 
   return (
     <div className="view">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">模型</h1>
-        </div>
+      <div className="page-head" style={{ justifyContent: 'flex-end' }}>
         <div className="page-actions">
           {root ? (
             <>
