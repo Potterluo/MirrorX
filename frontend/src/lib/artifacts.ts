@@ -70,16 +70,29 @@ export function formatCount(value: number | null | undefined): string {
   return String(n);
 }
 
+/**
+ * Parse API timestamps deterministically.
+ * Legacy bundle rows stored UTC without an offset; `new Date("...T01:05:23")`
+ * would treat that as local time and show "8 hours ago" for a 09:05 task in
+ * UTC+8. Naive timestamps without an explicit zone are UTC by contract.
+ */
+function parseApiDate(value: string): Date {
+  const text = value.trim().replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T');
+  const hasExplicitZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(text);
+  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(text);
+  return new Date(!hasExplicitZone && !isDateOnly ? `${text}Z` : text);
+}
+
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString('zh-CN', { hour12: false });
 }
 
 export function formatRelative(value: string | null | undefined): string {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return String(value);
   const diff = Math.max(0, Date.now() - date.getTime());
   const minutes = Math.floor(diff / 60000);

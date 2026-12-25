@@ -9,6 +9,7 @@ import os
 import shutil
 import signal
 import tarfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,6 +21,13 @@ from app.features.models.orm import ImageBundle
 logger = logging.getLogger(__name__)
 
 PLATFORM_PROBE_TIMEOUT = 30.0
+
+# Stage-based progress for offline bundle export:
+#   0/4 pulling -> 1/4 pulled -> 2/4 inspected -> 3/4 tar packed -> 4/4 sidecar/bundle committed
+EXPORT_PROGRESS_TOTAL = 4
+EXPORT_PROGRESS_UNIT = "stages"
+# Emit a heartbeat while a long image pull produces no skopeo output.
+PULL_HEARTBEAT_SECONDS = 12.0
 
 
 class PlatformProbeError(RuntimeError):
@@ -139,6 +147,17 @@ async def _run_skopeo_inspect(ctx, oci_dir: Path) -> bytes:
     if code != 0 or not raw:
         raise RuntimeError(f"skopeo inspect --raw failed (exit {code}): {tail[:600] or 'empty output'}")
     return raw
+
+
+async def _pull_heartbeat(ctx, started_at: float) -> None:
+    """Periodically log elapsed time so a quiet pull never looks stuck."""
+    while True:
+        await asyncio.sleep(max(0.001, PULL_HEARTBEAT_SECONDS))
+        try:
+            elapsed = max(0, int(round(time.monotonic() - started_at)))
+            ctx.emit(f"[mirrorx] 仍在拉取镜像… 已耗时 {elapsed}s")
+        except Exception:  # never let a log write abort the pull
+            logger.debug("Failed to emit bundle export heartbeat", exc_info=True)
 
 
 async def inspect_image_platforms(reference: str, tls_verify: bool = True) -> list[str]:
@@ -347,22 +366,65 @@ async def run_image_bundle_export(task, ctx) -> dict:
             return {"success": False, "error": f"清理旧镜像包目录失败：{exc}"}
 
         try:
-            ctx.update_task(phase="pulling")
+            ctx.update_task(
+                phase="pulling",
+                progress_current=0,
+                progress_total=EXPORT_PROGRESS_TOTAL,
+                progress_unit=EXPORT_PROGRESS_UNIT,
+                speed_bps=0,
+                eta_seconds=None,
+            )
             ctx.emit(f"[mirrorx] 拉取镜像到本地 OCI 镜像仓：{source}")
+            ctx.emit(
+                f"[mirrorx] 开始拉取镜像（平台：{platform or '全部平台'}），"
+                f"长拉取期间每 {PULL_HEARTBEAT_SECONDS:g} 秒报告一次耗时"
+            )
+            pull_started = time.monotonic()
             if platform:
-                await _run_skopeo_copy(ctx, source, oci_dir, tls_verify, platform=platform)
+                copy_coro = _run_skopeo_copy(ctx, source, oci_dir, tls_verify, platform=platform)
             else:
                 # Keep the four-argument call for compatibility with existing
                 # handlers/tests that monkeypatch the old signature.
-                await _run_skopeo_copy(ctx, source, oci_dir, tls_verify)
-            ctx.update_task(phase="inspecting")
+                copy_coro = _run_skopeo_copy(ctx, source, oci_dir, tls_verify)
+            # Awaiting the copy as a task means a cancellation of this handler
+            # propagates into _stream_process (kills skopeo and reaps it) before
+            # we cancel and await the heartbeat below.
+            copy_task = asyncio.ensure_future(copy_coro)
+            heartbeat = asyncio.create_task(_pull_heartbeat(ctx, pull_started))
+            try:
+                await copy_task
+            finally:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except (asyncio.CancelledError, Exception):
+                    pass
+            ctx.update_task(progress_current=1)
+            ctx.emit(
+                f"[mirrorx] 镜像拉取完成（已耗时 {time.monotonic() - pull_started:.1f}s），"
+                f"本地 OCI 布局：{oci_dir}"
+            )
+            ctx.update_task(phase="inspecting", progress_current=1)
+            ctx.emit("[mirrorx] 开始检查镜像清单：读取 digest 与可用平台")
             raw = await _run_skopeo_inspect(ctx, oci_dir)
             digest, detected_platforms = manifest_info(raw)
             platforms = [platform] if platform else detected_platforms
             size_bytes, blobs = _directory_stats(oci_dir)
-            ctx.update_task(phase="packaging")
+            ctx.update_task(progress_current=2)
+            ctx.emit(
+                f"[mirrorx] 镜像清单检查完成：digest={digest}，"
+                f"平台={', '.join(platforms) or '未知'}，"
+                f"OCI 内容 {size_bytes} 字节 / {blobs} 个 blob"
+            )
+            ctx.update_task(phase="packaging", progress_current=2)
+            ctx.emit(f"[mirrorx] 开始打包离线镜像 tar：{export_path}")
             _make_tar(oci_dir, export_path)
+            ctx.update_task(progress_current=3)
+            tar_size = export_path.stat().st_size
+            ctx.emit(f"[mirrorx] 离线镜像 tar 打包完成：{export_path}（{tar_size} 字节），开始计算 sha256")
             tar_sha = _sha256_file(export_path)
+            ctx.update_task(phase="finalizing", progress_current=3)
+            ctx.emit(f"[mirrorx] tar sha256 计算完成：{tar_sha}，写入 sidecar 与镜像包台账")
             sidecar = {
                 "schema": "mirrorx-image-bundle/v1",
                 "bundle_name": bundle_name,
@@ -376,6 +438,7 @@ async def run_image_bundle_export(task, ctx) -> dict:
                 "product": "MirrorX",
             }
             sidecar_path.write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
+            ctx.emit(f"[mirrorx] sidecar 已写入：{sidecar_path}")
             _update_bundle(
                 db,
                 bundle_name,
@@ -393,6 +456,7 @@ async def run_image_bundle_export(task, ctx) -> dict:
                 error=None,
                 finished_at=_now(),
             )
+            ctx.update_task(progress_current=4)
             ctx.emit(f"[mirrorx] 离线镜像包导出完成：{export_path}（{size_bytes} 字节，{len(platforms)} 个平台）")
             return {
                 "success": True,

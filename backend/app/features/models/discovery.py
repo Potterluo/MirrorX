@@ -31,6 +31,14 @@ USER_AGENT = "MirrorX/1.2 (model discovery; public endpoints only)"
 SEARCH_SORTS = ("downloads", "likes", "updated")
 PROVIDERS = ("huggingface", "modelscope")
 
+# Leaderboard sizing. Both upstream official boards are curated Top 10 lists;
+# larger boards are filled with a documented secondary ranking (see loaders).
+LEADERBOARD_DEFAULT_LIMIT = 10
+LEADERBOARD_MIN_LIMIT = 1
+LEADERBOARD_MAX_LIMIT = 30
+HF_OFFICIAL_TREND_LIMIT = 10
+MS_OFFICIAL_TREND_LIMIT = 10
+
 TASK_LABELS: dict[str, str] = {
     "text-generation": "文本生成",
     "text-to-image": "文生图",
@@ -269,6 +277,16 @@ def _error_text(provider: str, exc: BaseException) -> str:
     return f"{label} 暂时不可用：{raw[:180]}"
 
 
+def _join_notices(*notices: Any) -> str:
+    """Join non-empty notices, keeping any existing cache/stale warning."""
+    parts: list[str] = []
+    for notice in notices:
+        text = str(notice or "").strip()
+        if text and text not in parts:
+            parts.append(text)
+    return " ".join(parts)
+
+
 class DiscoveryService:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -382,18 +400,11 @@ class DiscoveryService:
 
     # ---------- Hugging Face ----------
 
-    def _hf_trending_raw(self, endpoint: str, limit: int) -> list[dict[str, Any]]:
-        url = f"{endpoint}/api/trending"
-        try:
-            data = self._get_json(url, {"type": "model", "limit": limit})
-        except DiscoveryHTTPError as exc:
-            if exc.status not in {400, 404, 405}:
-                raise
-            data = self._get_json(
-                f"{endpoint}/api/models",
-                {"sort": "trendingScore", "direction": -1, "limit": limit},
-            )
-            return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+    @staticmethod
+    def _hf_trending_items(data: Any) -> list[dict[str, Any]]:
+        """Extract raw model entries from a /api/trending payload."""
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
         if not isinstance(data, dict):
             return []
         raw_items: list[dict[str, Any]] = []
@@ -406,16 +417,74 @@ class DiscoveryService:
             repo_data = item.get("repoData")
             if isinstance(repo_data, dict):
                 raw_items.append(repo_data)
-        if not raw_items:
-            # Some mirrors expose /api/trending but return an empty list. Use
-            # the numeric trendingScore ordering as a resilient fallback.
-            fallback = self._get_json(
-                f"{endpoint}/api/models",
-                {"sort": "trendingScore", "direction": -1, "limit": limit},
-            )
-            if isinstance(fallback, list):
-                raw_items = [item for item in fallback if isinstance(item, dict)]
         return raw_items
+
+    @staticmethod
+    def _dedupe_hf_raw(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Keep usable public raw HF entries, de-duplicated, in first-seen order."""
+        seen: set[str] = set()
+        result: list[dict[str, Any]] = []
+        for item in items:
+            repo_id = str(item.get("id") or item.get("modelId") or "").strip()
+            # Private or malformed entries can never be normalized into a
+            # board item, so they must not consume one of the requested slots.
+            if not repo_id or "/" not in repo_id or item.get("private"):
+                continue
+            key = repo_id.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(item)
+        return result
+
+    def _hf_models_trending(self, endpoint: str, limit: int) -> list[dict[str, Any]]:
+        """Numeric trendingScore ordering of public models (secondary ranking)."""
+        data = self._get_json(
+            f"{endpoint}/api/models",
+            {"sort": "trendingScore", "direction": -1, "limit": limit},
+        )
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    def _hf_trending_raw(self, endpoint: str, limit: int) -> list[dict[str, Any]]:
+        """Return up to ``limit`` HF trending entries in a stable order.
+
+        The official /api/trending board is curated (effectively Top 10), and
+        mirrors can reject large ``limit`` values with HTTP 400. It is
+        therefore requested with at most 10 entries. Whenever more entries are
+        wanted (limit > 10) or the official payload is short/empty/failed, the
+        remainder is filled from /api/models sorted by trendingScore and
+        de-duplicated by repo id; official entries always stay first.
+        """
+        limit = max(1, int(limit))
+        official_cap = min(limit, HF_OFFICIAL_TREND_LIMIT)
+        official: list[dict[str, Any]] = []
+        try:
+            data = self._get_json(
+                f"{endpoint}/api/trending",
+                {"type": "model", "limit": official_cap},
+            )
+        except DiscoveryHTTPError as exc:
+            # Boards up to 10 keep the historical behaviour: only
+            # unsupported/missing endpoints fall back. Larger boards must be
+            # resilient to any /api/trending failure because /api/models can
+            # still serve a full trendingScore ranking.
+            if exc.status not in {400, 404, 405} and limit <= HF_OFFICIAL_TREND_LIMIT:
+                raise
+        else:
+            official = self._dedupe_hf_raw(self._hf_trending_items(data))[:official_cap]
+        if len(official) >= limit:
+            return official[:limit]
+        # Short official payload (or limit > 10, or a failed /api/trending):
+        # fill the remainder from the trendingScore-sorted list.
+        try:
+            supplement = self._hf_models_trending(endpoint, limit)
+        except Exception:
+            if official:
+                # Never lose an already usable official board because the
+                # secondary ranking endpoint is temporarily unavailable.
+                return official
+            raise
+        return self._dedupe_hf_raw([*official, *supplement])[:limit]
 
     def _hf_leaderboard(self, limit: int, refresh: bool) -> dict[str, Any]:
         key = f"leaderboard:huggingface:{limit}"
@@ -424,24 +493,49 @@ class DiscoveryService:
             def attempt(endpoint: str) -> dict[str, Any]:
                 raw_items = self._hf_trending_raw(endpoint, limit)
                 items: list[dict[str, Any]] = []
+                seen: set[tuple[str, str]] = set()
                 for raw in raw_items:
                     if raw.get("private"):
                         continue
                     item = normalize_hf(raw)
                     if item is None:
                         continue
+                    dedupe_key = (item["provider"], item["id"])
+                    if dedupe_key in seen:
+                        continue
+                    seen.add(dedupe_key)
                     items.append(item)
                     if len(items) >= limit:
                         break
                 if not items:
                     raise DiscoveryHTTPError("Hugging Face 热榜暂时没有可用模型")
-                return {"items": items}
+                # The official /api/trending board is at most Top 10, so any
+                # item beyond 10 necessarily came from the trendingScore fill.
+                supplemented = limit > HF_OFFICIAL_TREND_LIMIT and len(items) > HF_OFFICIAL_TREND_LIMIT
+                return {
+                    "items": items,
+                    "official_limit": HF_OFFICIAL_TREND_LIMIT,
+                    "supplemented": supplemented,
+                    "source": {
+                        "provider": "huggingface",
+                        "endpoint": endpoint,
+                        "fallback_used": False,
+                        "official_limit": HF_OFFICIAL_TREND_LIMIT,
+                        "supplemented": supplemented,
+                        "supplement_sort": "trendingScore" if supplemented else None,
+                    },
+                }
 
             data, endpoint, index = self._hf_race("Hugging Face", attempt)
+            source = dict(data["source"])
+            source["endpoint"] = endpoint
+            source["fallback_used"] = index > 0
             return {
                 "provider": "huggingface",
                 "items": data["items"],
-                "source": {"provider": "huggingface", "endpoint": endpoint, "fallback_used": index > 0},
+                "source": source,
+                "official_limit": data["official_limit"],
+                "supplemented": data["supplemented"],
             }
 
         try:
@@ -532,24 +626,67 @@ class DiscoveryService:
         key = f"leaderboard:modelscope:{limit}"
 
         def load() -> dict[str, Any]:
-            # Use ModelScope's own curated Trending models, not a local proxy
-            # such as stars or downloads. The official list is already Top 10.
+            # Official curated Trending models first (a Top 10, kept in its
+            # original order). Only when more than 10 are requested, fill the
+            # remainder from the downloads-ranked model query.
             raw_items = self._ms_trending_raw()
             items: list[dict[str, Any]] = []
+            seen: set[tuple[str, str]] = set()
             for raw in raw_items:
                 item = normalize_modelscope(raw)
                 if item is None:
                     continue
+                dedupe_key = (item["provider"], item["id"])
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
                 items.append(item)
                 if len(items) >= limit:
                     break
             if not items:
                 raise DiscoveryHTTPError("ModelScope 热榜暂时没有可用模型")
-            return {
+            official_count = len(items)
+            supplemented = False
+            errors: list[dict[str, str]] = []
+            if limit > MS_OFFICIAL_TREND_LIMIT and len(items) < limit:
+                try:
+                    extra_items = self._ms_query("", "DownloadsCount", limit)
+                except Exception as exc:
+                    # The official board stays usable even when the ranking
+                    # supplement request fails.
+                    extra_items = []
+                    errors.append({"provider": "modelscope", "message": _error_text("modelscope", exc)})
+                for raw in extra_items:
+                    if len(items) >= limit:
+                        break
+                    item = normalize_modelscope(raw)
+                    if item is None:
+                        continue
+                    dedupe_key = (item["provider"], item["id"])
+                    if dedupe_key in seen:
+                        continue
+                    seen.add(dedupe_key)
+                    items.append(item)
+                    supplemented = True
+            source: dict[str, Any] = {
+                "provider": "modelscope",
+                "endpoint": self.modelscope_endpoint,
+                "fallback_used": False,
+                "official_limit": MS_OFFICIAL_TREND_LIMIT,
+                "official_count": official_count,
+                "supplemented": supplemented,
+                "supplement_sort": "downloads" if limit > MS_OFFICIAL_TREND_LIMIT else None,
+            }
+            result: dict[str, Any] = {
                 "provider": "modelscope",
                 "items": items,
-                "source": {"provider": "modelscope", "endpoint": self.modelscope_endpoint, "fallback_used": False},
+                "source": source,
+                "official_limit": MS_OFFICIAL_TREND_LIMIT,
+                "supplemented": supplemented,
             }
+            if errors:
+                result["errors"] = errors
+            return result
 
         try:
             return self._cached(key, refresh, load)
@@ -581,13 +718,33 @@ class DiscoveryService:
     # ---------- public API ----------
 
     def leaderboard(self, provider: str, limit: int = 10, refresh: bool = False) -> dict[str, Any]:
-        # The recommendation board is deliberately fixed to the Top 10 of each
-        # platform's own Trending models list.
-        limit = max(1, min(10, int(limit)))
+        # Up to 30 items per platform: the official boards provide a Top 10,
+        # larger boards are explicitly supplemented with a secondary ranking.
+        limit = max(LEADERBOARD_MIN_LIMIT, min(LEADERBOARD_MAX_LIMIT, int(limit)))
         if provider == "huggingface":
             result = self._hf_leaderboard(limit, refresh)
+            result.setdefault("official_limit", HF_OFFICIAL_TREND_LIMIT)
+            result.setdefault("supplemented", False)
+            if limit > HF_OFFICIAL_TREND_LIMIT:
+                if result.get("supplemented"):
+                    notice = "Hugging Face 官方趋势榜最多提供 Top 10，超出的部分按 trendingScore 排序补足。"
+                else:
+                    count = len(result.get("items") or [])
+                    notice = f"Hugging Face 热榜当前可用模型不足 {limit} 条，已返回 {count} 条。"
+                result["notice"] = _join_notices(result.get("notice"), notice)
         elif provider == "modelscope":
             result = self._ms_leaderboard(limit, refresh)
+            result.setdefault("official_limit", MS_OFFICIAL_TREND_LIMIT)
+            result.setdefault("supplemented", False)
+            if limit > MS_OFFICIAL_TREND_LIMIT:
+                count = len(result.get("items") or [])
+                if result.get("errors"):
+                    notice = "ModelScope 官方趋势仅提供 Top 10，按下载量补足热门模型失败，已保留官方趋势结果。"
+                elif result.get("supplemented"):
+                    notice = "ModelScope 官方趋势仅提供 Top 10，其余按下载量补足。"
+                else:
+                    notice = f"ModelScope 官方趋势仅提供 Top 10，按下载量补足后当前仅返回 {count}/{limit} 条可用模型。"
+                result["notice"] = _join_notices(result.get("notice"), notice)
         else:
             raise DiscoveryError("未知的模型来源。")
         result["limit"] = limit

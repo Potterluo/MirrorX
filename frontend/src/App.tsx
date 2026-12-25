@@ -38,7 +38,7 @@ function readRoute(): { page: AppPage; modelTab: ModelTab; imageTab: ImageTab } 
   const page = (['tasks', 'images', 'models'].includes(parts[0]) ? parts[0] : 'tasks') as AppPage;
   return {
     page,
-    modelTab: page === 'models' ? (parts[1] === 'search' || parts[1] === 'discover' ? 'search' : parts[1] === 'hot' ? 'hot' : 'library') : 'library',
+    modelTab: page === 'models' ? (parts[1] === 'library' ? 'library' : parts[1] === 'hot' ? 'hot' : 'search') : 'search',
     imageTab: page === 'images' ? (parts[1] === 'registry' ? 'registry' : parts[1] === 'local' ? 'local' : 'search') : 'search',
   };
 }
@@ -497,7 +497,7 @@ export default function App() {
     const hash = nextPage === 'tasks' ? '#/tasks' : `#/${nextPage}${nextTab ? `/${nextTab}` : ''}`;
     if (window.location.hash === hash) {
       setAppPage(nextPage);
-      if (nextPage === 'models') setModelTab(nextTab === 'search' ? 'search' : nextTab === 'hot' ? 'hot' : 'library');
+      if (nextPage === 'models') setModelTab(nextTab === 'hot' ? 'hot' : nextTab === 'library' ? 'library' : 'search');
       if (nextPage === 'images') setImageTab(nextTab === 'registry' ? 'registry' : nextTab === 'local' ? 'local' : 'search');
     } else {
       window.location.hash = hash;
@@ -624,7 +624,7 @@ export default function App() {
             onDiscoverProviderChange={setModelDiscoverProvider}
             onTabChange={(next) => {
               setModelTab(next);
-              navigate('models', next === 'search' ? 'search' : next === 'hot' ? 'hot' : '');
+              navigate('models', next === 'hot' ? 'hot' : next === 'library' ? 'library' : 'search');
             }}
             openDownloadTick={0}
           />
@@ -637,6 +637,11 @@ export default function App() {
             onTabChange={(next) => {
               setImageTab(next);
               navigate('images', next === 'registry' ? 'registry' : next === 'local' ? 'local' : '');
+            }}
+            onViewTask={(_taskId, sourceRef) => {
+              setFilters({ search: sourceRef, result: '', taskType: '', parentId: '' });
+              setPage(1);
+              navigate('tasks');
             }}
             openExportTick={0}
           />

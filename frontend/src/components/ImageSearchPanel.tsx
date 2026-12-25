@@ -239,7 +239,7 @@ function ResultCard({
   return (
     <div
       className={cn(
-        'rounded-lg border bg-background/60 transition-colors hover:border-primary/40 hover:bg-muted/40',
+        'rounded-lg border bg-background/60 transition-colors hover:border-primary/40 hover:bg-secondary',
         active && 'border-primary bg-primary/5 ring-1 ring-primary/25',
       )}
     >
@@ -654,10 +654,10 @@ export function ImageSearchPanel({
   if (sourcesQuery.isLoading) {
     return (
       <div className="space-y-3 py-2" aria-label="加载镜像搜索配置">
-        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full bg-secondary" />
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_18rem]">
-          <Skeleton className="h-56 w-full" />
-          <Skeleton className="h-56 w-full" />
+          <Skeleton className="h-56 w-full bg-secondary" />
+          <Skeleton className="h-56 w-full bg-secondary" />
         </div>
       </div>
     );
@@ -786,7 +786,7 @@ export function ImageSearchPanel({
                       'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       active
                         ? 'border-primary bg-primary text-primary-foreground'
-                        : 'bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
+                        : 'bg-background text-muted-foreground hover:bg-secondary hover:text-foreground',
                     )}
                   >
                     {tab.name}
@@ -795,7 +795,7 @@ export function ImageSearchPanel({
                         'rounded px-1 font-mono text-[10px] leading-4 tabular-nums',
                         active
                           ? 'bg-primary-foreground/15'
-                          : 'bg-muted text-muted-foreground',
+                          : 'bg-secondary text-muted-foreground',
                       )}
                     >
                       {tab.count}
@@ -818,9 +818,9 @@ export function ImageSearchPanel({
             >
               {[0, 1, 2].map((index) => (
                 <div key={index} className="rounded-lg border p-3">
-                  <Skeleton className="h-4 w-2/5" />
-                  <Skeleton className="mt-2 h-3 w-3/4" />
-                  <Skeleton className="mt-2 h-3 w-11/12" />
+                  <Skeleton className="h-4 w-2/5 bg-secondary" />
+                  <Skeleton className="mt-2 h-3 w-3/4 bg-secondary" />
+                  <Skeleton className="mt-2 h-3 w-11/12 bg-secondary" />
                 </div>
               ))}
             </div>
@@ -854,7 +854,7 @@ export function ImageSearchPanel({
               <div className="text-sm font-medium">没有找到匹配的镜像</div>
               <p className="max-w-md text-xs leading-5 text-muted-foreground">
                 换个更短的关键词，或切换到其他来源重试。GHCR 可尝试{' '}
-                <code className="rounded bg-muted px-1">owner:组织名 镜像名</code>。
+                <code className="rounded bg-secondary px-1">owner:组织名 镜像名</code>。
               </p>
             </div>
           ) : hasSearched ? (
@@ -912,7 +912,7 @@ export function ImageSearchPanel({
               'flex min-w-0 flex-col gap-3',
               isPage
                 ? 'order-first self-start rounded-xl border bg-card p-3.5 shadow-sm lg:order-none'
-                : 'min-h-0 rounded-lg border bg-muted/25 p-3',
+                : 'min-h-0 rounded-lg border bg-secondary/40 p-3',
             )}
           >
             <div className="flex shrink-0 items-center gap-1.5 text-sm font-semibold">
@@ -1033,7 +1033,7 @@ export function ImageSearchPanel({
                               'h-6 max-w-full truncate rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               tag === option
                                 ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-border bg-background hover:bg-muted',
+                                 : 'border-border bg-background hover:bg-secondary',
                             )}
                           >
                             {option}

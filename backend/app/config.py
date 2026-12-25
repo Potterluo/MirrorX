@@ -122,6 +122,32 @@ class Settings(BaseSettings):
     IMAGE_BUNDLE_CONCURRENCY: int = 1
     IMAGE_SYNC_CONCURRENCY: int = 3
     MANAGED_REGISTRIES: str = ""
+    # Registry browser live discovery (Registry HTTP API v2: /v2/_catalog and
+    # /v2/<repository>/tags/list). Only configured/known registry hosts are
+    # contacted; a registry that does not expose these endpoints (Docker Hub,
+    # Quay, GHCR, ...) is reported as a per-registry error and its known task
+    # references stay visible.
+    # Verify TLS certificates for the HTTPS attempt. Set false for registries
+    # with self-signed certificates.
+    REGISTRY_CATALOG_TLS_VERIFY: bool = True
+    # After a transport-level HTTPS failure the catalog client always tries a
+    # plain http:// fallback (loopback, private IP and local hostnames such as
+    # .local/.internal/.test/single-label do so automatically). For hosts that
+    # are NOT local/private that fallback stays anonymous. Set this to true to
+    # explicitly allow registry credentials (Basic / Bearer token) to be sent
+    # over plain http:// to such a public hostname as well (e.g. a public
+    # hostname that only serves HTTP on an intranet).
+    REGISTRY_CATALOG_INSECURE: bool = False
+    # Connect / read timeouts (seconds) for catalog and tags/list requests.
+    REGISTRY_CATALOG_CONNECT_TIMEOUT: float = 3.0
+    REGISTRY_CATALOG_TIMEOUT: float = 8.0
+    # Safety caps: at most this many repositories enumerated per registry and
+    # this many tags stored per repository.
+    REGISTRY_CATALOG_MAX_REPOSITORIES: int = 500
+    REGISTRY_CATALOG_MAX_TAGS: int = 2000
+    # Page sizes requested via the Registry v2 `n` query parameter.
+    REGISTRY_CATALOG_REPO_PAGE_SIZE: int = 100
+    REGISTRY_CATALOG_TAG_PAGE_SIZE: int = 1000
 
     # Server
     HOST: str = "0.0.0.0"

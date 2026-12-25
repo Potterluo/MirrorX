@@ -20,7 +20,7 @@ import {
   XIcon,
 } from 'lucide-react';
 
-import { apiClient } from '@/api/client';
+import { apiClient, modelFileDownloadUrl } from '@/api/client';
 import { ModelDownloadDialog, type ModelDownloadInitial } from '@/components/ModelDownloadDialog';
 import type { ModelSearchProvider } from '@/components/ModelSourceSelect';
 import { Badge } from '@/components/ui/badge';
@@ -59,13 +59,13 @@ import {
 } from '@/lib/artifacts';
 import { orgIcon, orgInitial } from '@/lib/orgIcons';
 
-/** 模型页的三个子页签：本地模型库 / 在线搜索 / 双平台热榜。 */
+/** 模型页的三个子页签：在线搜索 / 热榜 / 本地模型库。 */
 export type ModelsTab = 'library' | 'search' | 'hot';
 
 export interface ModelsPageProps {
   /** 顶部搜索框的受控文本。library 用它过滤本地模型，search 用它在线检索，hot 用它本地过滤已加载热榜。 */
   search: string;
-  /** 当前子页签；不传时默认 'library'。 */
+  /** 当前子页签；不传时默认 'search'。 */
   tab?: ModelsTab;
   onTabChange: (tab: ModelsTab) => void;
   openDownloadTick: number;
@@ -177,7 +177,7 @@ function issueLabel(type: string): string {
 
 export function ModelsPage({
   search,
-  tab = 'library',
+  tab = 'search',
   onTabChange,
   openDownloadTick,
   onSearchChange,
@@ -361,8 +361,8 @@ export function ModelsPage({
     setHotLoading(true);
     setHotError('');
     Promise.allSettled([
-      apiClient.discoveryLeaderboard('huggingface', 10, hotTick > 0),
-      apiClient.discoveryLeaderboard('modelscope', 10, hotTick > 0),
+      apiClient.discoveryLeaderboard('huggingface', 30, hotTick > 0),
+      apiClient.discoveryLeaderboard('modelscope', 30, hotTick > 0),
     ]).then(([hfResult, msResult]) => {
       settled = true;
       if (!active) return;
@@ -573,14 +573,14 @@ export function ModelsPage({
         </div>
       </div>
       <div className="subtabs" role="tablist" aria-label="模型视图">
-        <button type="button" role="tab" aria-selected={tab === 'library'} className={`subtab ${tab === 'library' ? 'is-active' : ''}`} onClick={() => onTabChange('library')}>
-          模型库 <span className="subtab-count">{stats?.models ?? 0}</span>
-        </button>
         <button type="button" role="tab" aria-selected={tab === 'search'} className={`subtab ${tab === 'search' ? 'is-active' : ''}`} onClick={() => onTabChange('search')}>
           在线搜索 <span className="subtab-count">{searchResult?.items.length ?? 0}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === 'hot'} className={`subtab ${tab === 'hot' ? 'is-active' : ''}`} onClick={() => onTabChange('hot')}>
           热榜 <span className="subtab-count">{hotTotalLoaded}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'library'} className={`subtab ${tab === 'library' ? 'is-active' : ''}`} onClick={() => onTabChange('library')}>
+          本地模型库 <span className="subtab-count">{stats?.models ?? 0}</span>
         </button>
       </div>
 
@@ -665,7 +665,7 @@ export function ModelsPage({
             {hotHf ? (
               <HotCard
                 title="Hugging Face Trending"
-                sub="近 7 天 · 前 10"
+                sub={`近 7 天 · ${hotHf.items.length} 条`}
                 provider="huggingface"
                 items={hotHfItems}
                 total={hotHf.items.length}
@@ -677,7 +677,7 @@ export function ModelsPage({
             {hotMs ? (
               <HotCard
                 title="ModelScope 官方趋势"
-                sub="模型趋势 · 前 10"
+                sub={`模型趋势 · ${hotMs.items.length} 条`}
                 provider="modelscope"
                 items={hotMsItems}
                 total={hotMs.items.length}
@@ -967,16 +967,25 @@ export function ModelsPage({
                   </div>
                   <div className="drawer-section">
                     <div className="section-head"><h3>文件</h3><span className="meta">{detail.file_count} 个文件 · 隐藏文件与 SDK 缓存不展示</span></div>
-                    <div className="file-list">
-                      {(detail.files || []).slice(0, 12).map((file) => (
+                    <div className="file-list" style={{ maxHeight: '18rem', overflowY: 'auto' }}>
+                      {(detail.files || []).map((file) => (
                         <div className="file-row" key={file.path}>
-                          <span className="file-icon">{file.kind === 'json' || file.kind === 'config' ? <FileTextIcon size={13} /> : <BoxIcon size={13} />}</span>
-                          <span className="file-name">{file.path}</span>
+                          <span className="file-icon" title={file.kind}>{file.kind === 'json' || file.kind === 'config' ? <FileTextIcon size={13} /> : <BoxIcon size={13} />}</span>
+                          <span className="file-name" title={file.path}>{file.path}</span>
                           <span className="file-meta">{formatBytes(file.size)}</span>
+                          <a
+                            href={modelFileDownloadUrl(detail.id, file.path)}
+                            download
+                            aria-label={`下载 ${file.path}`}
+                            title={`下载 ${file.path}`}
+                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-[11px] font-medium text-primary transition-colors hover:border-primary/30 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                          >
+                            <DownloadIcon className="size-3" aria-hidden="true" /><span>下载</span>
+                          </a>
                         </div>
                       ))}
                     </div>
-                    {detail.files_truncated || (detail.files?.length ?? 0) > 12 ? <p className="panel-note">这里仅展示前 12 个文件；完整文件清单请到模型目录 <code>{detail.path}</code> 查看。</p> : null}
+                    {detail.files_truncated ? <p className="panel-note">仅返回部分文件：后端仅返回了部分文件清单（模型共 {detail.file_count} 个文件），完整文件清单请到模型目录 <code>{detail.path}</code> 查看。</p> : null}
                   </div>
                 </>
               ) : null}

@@ -1,5 +1,6 @@
 /** Image artifact management: offline export bundles and read-only registry browser. */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangleIcon,
@@ -15,15 +16,15 @@ import {
   SearchIcon,
   ServerIcon,
   ShieldCheckIcon,
-  Trash2Icon,
   XIcon,
 } from 'lucide-react';
 
-import { apiClient } from '@/api/client';
+import { apiClient, imageBundleDownloadUrl } from '@/api/client';
 import { ImageSearchPanel } from '@/components/ImageSearchPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { taskKeys } from '@/hooks/useTasks';
 import type { ImageBundle, RegistryImage, RegistryInfo, SyncTask } from '@/types';
 import { formatBytes, formatDateTime, formatRelative, kindLabel } from '@/lib/artifacts';
 
@@ -34,6 +35,8 @@ interface ImagesPageProps {
   tab: ImagesTab;
   onTabChange: (tab: ImagesTab) => void;
   openExportTick?: number;
+  /** Open the task ledger on the export task created for a bundle. */
+  onViewTask?: (taskId: number, sourceRef: string) => void;
 }
 
 function messageOf(error: unknown, fallback: string): string {
@@ -122,7 +125,8 @@ function SyncDialog({
   );
 }
 
-export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesPageProps) {
+export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTask }: ImagesPageProps) {
+  const queryClient = useQueryClient();
   const activeTab: ImagesTab = tab === 'local' || tab === 'registry' ? tab : 'search';
   const bundleQuery = activeTab === 'local' ? search : '';
   const [bundles, setBundles] = useState<ImageBundle[]>([]);
@@ -157,6 +161,16 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
   }, [bundleQuery]);
 
   useEffect(() => { loadBundles(); }, [loadBundles, reloadTick]);
+
+  // Export tasks run in the shared task queue. While any bundle is still
+  // exporting, poll the bundle list so it moves to exported/failed by itself.
+  useEffect(() => {
+    if (!bundles.some((bundle) => bundle.state === 'exporting')) return;
+    const timer = window.setInterval(() => {
+      setReloadTick((value) => value + 1);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [bundles]);
 
   const loadRegistries = useCallback(() => {
     apiClient.listRegistries()
@@ -211,14 +225,27 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
     setRefreshingRegistry(true);
     setRegistryNotice('');
     try {
-      const result = await apiClient.refreshRegistries(registry);
-      setRegistryNotice(
-        result.repositories > 0
-          ? `已刷新已知仓库标签：${result.repositories} 个仓库、${result.refreshed} 个标签${result.errors.length ? `；${result.errors.length} 个仓库失败` : ''}（不枚举远端全部仓库）`
-          : `当前 Registry 暂无已知引用仓库，未枚举远端全部仓库${result.errors.length ? `；${result.errors.length} 个仓库失败` : ''}`,
-      );
-      if (result.errors.length) toast.error(`部分仓库刷新失败：${result.errors[0].error}`);
-      else toast.success('已知仓库标签缓存已刷新');
+      const result = await apiClient.refreshRegistries();
+      const checked = result.registries_checked;
+      const discovered = result.discovered_repositories;
+      const parts: string[] = [];
+      if (typeof checked === 'number') parts.push(`已检查 ${checked} 个受管 Registry`);
+      if (typeof discovered === 'number') parts.push(`发现 ${discovered} 个仓库`);
+      parts.push(`更新 ${result.refreshed} 个标签`);
+      let notice = parts.join('，');
+      if (result.errors.length) {
+        const first = result.errors[0];
+        const scope = first.registry || first.repository || '';
+        notice += `；${result.errors.length} 项失败${scope ? `（${scope}：${first.error}）` : `（${first.error}）`}`;
+        if ((discovered ?? 0) === 0) {
+          notice += '。未发现可枚举的仓库：当前 Registry 可能不支持 v2 _catalog 或鉴权失败，仅显示已知任务 / 离线包引用。';
+        }
+      } else if ((discovered ?? 0) === 0) {
+        notice += '。未发现可枚举的仓库，仅显示已知引用。';
+      }
+      setRegistryNotice(notice);
+      if (result.errors.length) toast.error(`部分 Registry 刷新失败：${result.errors[0].error}`);
+      else toast.success('Registry 目录与标签已刷新');
       setReloadTick((value) => value + 1);
     } catch (error) {
       toast.error(messageOf(error, '刷新 Registry 缓存失败。'));
@@ -227,19 +254,8 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
     }
   };
 
-  const deleteBundle = async (bundle: ImageBundle) => {
-    if (!window.confirm(`确定删除本地离线镜像包「${bundle.bundle_name}」？只删除本地导出文件，不影响远端 Registry。`)) return;
-    try {
-      await apiClient.deleteImageBundle(bundle.id);
-      toast.success('本地离线镜像包已删除');
-      setSelectedBundle(null);
-      setReloadTick((value) => value + 1);
-    } catch (error) {
-      toast.error(messageOf(error, '删除离线镜像包失败。'));
-    }
-  };
-
   const currentRegistry = registries.find((item) => item.id === registry) ?? null;
+  const selectedTaskId = selectedBundle?.task_id ?? null;
 
   return (
     <div className="view">
@@ -262,7 +278,11 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
             layout="page"
             enableExport
             exportDisabled={!storeEnabled}
-            onExport={() => setReloadTick((value) => value + 1)}
+            onExport={() => {
+              void queryClient.invalidateQueries({ queryKey: taskKeys.all });
+              void queryClient.invalidateQueries({ queryKey: taskKeys.stats() });
+              setReloadTick((value) => value + 1);
+            }}
             onPick={(image) => setSyncInitial(image)}
           />
         </div>
@@ -294,6 +314,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
                 <tbody>
                   {bundles.map((bundle) => {
                     const meta = STATE_META[bundle.state] || STATE_META.exporting;
+                    const taskId = bundle.task_id;
                     return (
                       <tr key={bundle.id} style={{ cursor: 'pointer' }} onClick={() => setSelectedBundle(bundle)}>
                         <td>
@@ -306,11 +327,15 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
                         <td><span className="digest">{bundle.manifest_digest ? `${bundle.manifest_digest.slice(0, 22)}…` : '—'}</span></td>
                         <td><div className="platform-pills">{bundle.platforms.slice(0, 3).map((item) => <span key={item} className="platform">{item.replace('linux/', '')}</span>)}</div></td>
                         <td className="mono-nowrap">{formatBytes(bundle.size_bytes)}</td>
-                        <td><span className={`status ${meta.cls}`}>{meta.label}</span></td>
+                        <td><span className={`status ${meta.cls}`}>{meta.label}</span>{bundle.state === 'exporting' && taskId !== null ? <div className="cell-sub">摆渡任务 #{taskId}</div> : null}</td>
                         <td className="dim-cell">{formatDateTime(bundle.created_at)}</td>
                         <td>
                           <div className="row-actions" onClick={(event) => event.stopPropagation()}>
-                            <Button type="button" size="icon-sm" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" title="删除本地包" aria-label={`删除 ${bundle.bundle_name}`} onClick={() => void deleteBundle(bundle)}><Trash2Icon size={13} /></Button>
+                            {onViewTask && taskId !== null ? (
+                              <Button type="button" size="xs" variant="outline" onClick={() => onViewTask(taskId, bundle.source_ref)}><PlayIcon size={11} />查看任务</Button>
+                            ) : (
+                              <span className="faint">—</span>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -335,7 +360,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
             <span className="chip chip-outline"><ServerIcon size={11} />已知引用只读视图</span>
           </div>
           <p className="panel-note mb-3">
-            只读展示 <code className="font-mono">MANAGED_REGISTRIES</code> 与已有任务 / 离线包引用；刷新仅更新标签缓存，不枚举远端仓库，也不是在线搜索。<code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）仅用于鉴权。
+            只读展示 MirrorX 已知引用与标签缓存；在线搜索请用「镜像搜索」的上游搜索 API，不在此页。刷新会尝试从 <code className="font-mono">MANAGED_REGISTRIES</code> 各受管 Registry 的 v2 <code className="font-mono">_catalog</code> 发现仓库并更新 tags；不支持 catalog 的 Registry（如 Docker Hub）仍只显示已知任务 / 离线包引用，不是全量枚举所有远端。<code className="font-mono">auth.json</code>（<code className="font-mono">REGISTRY_AUTH_FILE</code>）仅用于鉴权。
           </p>
           {registryNotice ? <p className="panel-note" style={{ marginBottom: 8 }}>{registryNotice}</p> : null}
           {registryError ? <div className="panel-error" role="alert"><AlertTriangleIcon size={13} /><span>{registryError}</span></div> : null}
@@ -343,7 +368,7 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
             <span className="toolbar-label">当前已知 Registry</span>
             <span className="chip chip-blue"><ServerIcon size={11} />{registry || '—'}</span>
             <span style={{ flex: 1 }} />
-            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="只更新已引用仓库的 tags 缓存，不枚举远端全部仓库，也不新增 Registry 行" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新已知仓库标签</Button>
+            <Button type="button" size="sm" variant="outline" disabled={refreshingRegistry || !registry} title="尝试从 MANAGED_REGISTRIES 各受管 Registry 的 v2 _catalog 发现仓库并更新 tags；不支持目录接口的 Registry 仅显示已知引用，不是全量枚举所有远端" onClick={() => void refreshRegistryCache()}><RefreshCwIcon size={13} className={refreshingRegistry ? 'spin' : ''} />刷新 Registry 目录与标签</Button>
           </div>
           {registries.length === 0 ? (
             <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>还没有已知 Registry</strong><p>配置 MANAGED_REGISTRIES 或创建镜像任务后，这里会显示已知引用。</p></div>
@@ -397,9 +422,9 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
                   </div>
                 ) : (
                   currentRegistry?.configured && currentRegistry.count === 0 ? (
-                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>已配置的 Registry 还没有镜像引用</strong><p>已配置受管 Registry，但 MirrorX 还没有它的镜像引用；创建镜像同步 / 离线导出任务后会在已知引用里出现。</p></div>
+                    <div className="empty"><span className="empty-icon"><ServerIcon size={17} /></span><strong>已配置的 Registry 还没有镜像引用</strong><p>已配置受管 Registry，但 MirrorX 还没有它的镜像引用；刷新 Registry 目录或创建镜像同步 / 离线导出任务后会出现在已知引用里。</p></div>
                   ) : (
-                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>这个 Registry 下没有匹配的已知引用</strong><p>调整搜索关键词或切换到其他 Registry；刷新只会更新已引用仓库的标签缓存，不会枚举远端全部仓库。</p></div>
+                    <div className="empty"><span className="empty-icon"><SearchIcon size={17} /></span><strong>这个 Registry 下没有匹配的已知引用</strong><p>调整搜索关键词或切换到其他 Registry；刷新会尝试从受管 Registry 的 v2 _catalog 发现仓库并更新标签，不支持 catalog 的 Registry 仅显示已知引用。</p></div>
                   )
                 )}
               </div>
@@ -422,12 +447,55 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
                   <div className="drawer-overline"><span className="chip chip-blue">{STATE_META[selectedBundle.state]?.label || selectedBundle.state}</span><span>镜像仓 / 离线包</span></div>
                   <h2>{selectedBundle.bundle_name}</h2>
                   <p className="sub">{selectedBundle.source_ref}</p>
+                  {selectedTaskId !== null ? (
+                    <p className="sub">摆渡任务 #{selectedTaskId}{selectedBundle.state === 'exporting' ? ' · 导出中' : ''}</p>
+                  ) : null}
                 </div>
               </div>
               <div className="path-block">
                 <div className="path-head"><span>OCI layout / 导出文件</span><Button type="button" variant="ghost" size="xs" onClick={() => { void navigator.clipboard?.writeText(selectedBundle.export_path || selectedBundle.oci_path || ''); toast.success('已复制路径'); }}><CopyIcon size={11} />复制</Button></div>
                 <code>{selectedBundle.export_path || selectedBundle.oci_path || '—'}</code>
               </div>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                {selectedBundle.state === 'exported' && selectedBundle.export_path ? (
+                  <Button asChild size="sm" variant="outline">
+                    <a href={imageBundleDownloadUrl(selectedBundle.id, 'tar')} download aria-label="下载 tar">
+                      <DownloadIcon size={14} />下载 tar
+                    </a>
+                  </Button>
+                ) : null}
+                {selectedBundle.state === 'exported' && selectedBundle.sidecar_path ? (
+                  <Button asChild size="sm" variant="outline">
+                    <a href={imageBundleDownloadUrl(selectedBundle.id, 'sidecar')} download aria-label="下载 sidecar">
+                      <DownloadIcon size={14} />下载 sidecar
+                    </a>
+                  </Button>
+                ) : null}
+                {onViewTask && selectedTaskId !== null ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      onViewTask(selectedTaskId, selectedBundle.source_ref);
+                      setSelectedBundle(null);
+                    }}
+                  >
+                    <PlayIcon size={14} />查看导出任务 #{selectedTaskId}
+                  </Button>
+                ) : null}
+              </div>
+              {selectedBundle.state !== 'exported' ? (
+                <p className="panel-note mb-3">
+                  {selectedBundle.state === 'exporting'
+                    ? `导出进行中${selectedTaskId !== null ? `：摆渡任务 #${selectedTaskId}` : ''}。完成后可在此下载 tar 与 sidecar。`
+                    : '导出失败或未完成，暂不可下载 tar 与 sidecar。'}
+                </p>
+              ) : !selectedBundle.export_path && !selectedBundle.sidecar_path ? (
+                <p className="panel-note mb-3">导出记录已完成，但导出文件路径缺失，暂不可下载。</p>
+              ) : !selectedBundle.export_path || !selectedBundle.sidecar_path ? (
+                <p className="panel-note mb-3">部分导出文件缺失，仅提供已生成文件的下载。</p>
+              ) : null}
               <div className="integrity-panel" style={{ marginTop: 0 }}>
                 <div className="integrity-head">
                   <div className="integrity-title"><span className="integrity-icon"><ShieldCheckIcon size={15} /></span><div><h3>OCI 完整性信息</h3><p>manifest digest、blob 与 tar 校验摘要</p></div></div>
@@ -449,14 +517,13 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick }: ImagesP
                 <div className="section-head"><h3>tar / sidecar</h3><span className="meta">完整性摘要</span></div>
                 <div className="config-grid">
                   <div className="config-item"><div className="config-label">tar_sha256</div><div className="config-value">{selectedBundle.tar_sha256 || '—'}</div></div>
-                  <div className="config-item"><div className="config-label">关联任务</div><div className="config-value">{selectedBundle.task_id ? `#${selectedBundle.task_id} · ${kindLabel('image_bundle_export')}` : '—'}</div></div>
+                  <div className="config-item"><div className="config-label">摆渡任务</div><div className="config-value">{selectedTaskId !== null ? `#${selectedTaskId} · ${kindLabel('image_bundle_export')}` : '—'}</div></div>
                   <div className="config-item"><div className="config-label">sidecar</div><div className="config-value">{selectedBundle.sidecar_path || '—'}</div></div>
                   <div className="config-item"><div className="config-label">OCI layout</div><div className="config-value">{selectedBundle.oci_path || '—'}</div></div>
                 </div>
               </div>
             </div>
-            <div className="drawer-footer">
-              <Button type="button" variant="destructive" disabled={selectedBundle.state === 'exporting'} onClick={() => void deleteBundle(selectedBundle)}><Trash2Icon size={14} />删除本地包</Button>
+            <div className="drawer-footer justify-end">
               <Button type="button" onClick={() => setSelectedBundle(null)}>关闭</Button>
             </div>
           </aside>

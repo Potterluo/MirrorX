@@ -1,6 +1,8 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
 
+test.use({ timezoneId: "Asia/Shanghai" });
+
 const now = "2026-12-24T08:00:00Z";
 
 function makeTask(overrides = {}) {
@@ -41,7 +43,7 @@ function discoveryItem(provider) {
 }
 
 async function mockApi(page) {
-  const state = { bound: false, verifyCreated: false, verifyFinished: false, tasks: [], requests: [] };
+  const state = { bound: false, verifyCreated: false, verifyFinished: false, registryRefreshed: false, tasks: [], requests: [] };
   await page.route(/^https?:\/\/localhost:\d+\/api\//, async (route, request) => {
     const url = new URL(request.url());
     const path = url.pathname;
@@ -73,7 +75,7 @@ async function mockApi(page) {
     if (path === "/api/models/refresh" && method === "POST") return json({ available: true, count: 1 });
     if (path === "/api/models/discovery/leaderboard") {
       const provider = url.searchParams.get("provider");
-      return json({ provider, items: [discoveryItem(provider)], limit: 10, cached: true, fetched_at: now });
+      return json({ provider, items: [discoveryItem(provider)], limit: Number(url.searchParams.get("limit") || 10), cached: true, fetched_at: now });
     }
     if (path === "/api/models/discovery/search") {
       const q = url.searchParams.get("q") || "";
@@ -94,7 +96,7 @@ async function mockApi(page) {
     if (path === "/api/images/tags" && method === "GET") return json({ reference: url.searchParams.get("reference") || "", registry: "docker.io", repository: "library/nginx", source: { id: "docker.io", name: "Docker Hub 官方", kind: "upstream", upstream: "dockerhub", registry: "docker.io", image: "docker.io/library/nginx" }, tags: ["latest"], truncated: false });
     if (path === "/api/images/bundle-platforms" && method === "GET") return json({ image: url.searchParams.get("image") || "", platforms: ["linux/amd64", "linux/arm64"] });
     if (path === "/api/models/public%3AQwen3-Demo" || path === "/api/models/public:Qwen3-Demo") {
-      if (method === "GET") return json({ ...MODEL, bound: state.bound, manifest: state.bound ? MANIFEST : null, last_check: state.verifyFinished ? CONSISTENT : null, status: state.bound ? (state.verifyFinished ? "consistent" : "verifying") : "unbound", files: [{ path: "config.json", size: 900, kind: "json" }, { path: "model.safetensors", size: 2_500_000_000, kind: "weights" }], files_truncated: false });
+      if (method === "GET") return json({ ...MODEL, bound: state.bound, manifest: state.bound ? MANIFEST : null, last_check: state.verifyFinished ? CONSISTENT : null, status: state.bound ? (state.verifyFinished ? "consistent" : "verifying") : "unbound", files: [{ path: "config.json", size: 900, kind: "json" }, { path: "tokenizer.json", size: 125_000, kind: "json" }, { path: "model.safetensors", size: 2_500_000_000, kind: "weights" }], files_truncated: false });
     }
     if (path.endsWith("/integrity") && method === "GET") {
       const active = state.verifyCreated && !state.verifyFinished ? { id: 702, status: "running", progress_current: 3, progress_total: 12 } : null;
@@ -110,11 +112,15 @@ async function mockApi(page) {
       return json(makeTask({ id: 702, kind: "model_verify", last_status: "queued", source_image: "Qwen/Qwen3-Demo", target_image: "上游一致性校验" }), 202);
     }
     if (path === "/api/images/bundles" && method === "GET") {
-      return json({ items: [{ id: 11, bundle_name: "vllm-ascend-v0.9.2", source_ref: "quay.io/ascend/vllm-ascend:v0.9.2", manifest_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111", platforms: ["linux/arm64", "linux/amd64"], size_bytes: 1_200_000_000, state: "exported", oci_path: "/data/image-store/images/vllm-ascend-v0.9.2/oci", export_path: "/data/image-store/exports/vllm-ascend-v0.9.2.tar", sidecar_path: "/data/image-store/exports/vllm-ascend-v0.9.2.json", tar_sha256: "sha256:abc", blobs: 8, task_id: 900, error: null, created_at: now, finished_at: now }], total: 1, store_enabled: true, store_path: "/data/image-store" });
+      return json({ items: [{ id: 11, bundle_name: "vllm-ascend-v0.9.2", source_ref: "quay.io/ascend/vllm-ascend:v0.9.2", manifest_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111", platforms: ["linux/arm64", "linux/amd64"], size_bytes: 1_200_000_000, state: "exported", oci_path: "/data/image-store/images/vllm-ascend-v0.9.2/oci", export_path: "/data/image-store/exports/vllm-ascend-v0.9.2.tar", sidecar_path: "/data/image-store/exports/vllm-ascend-v0.9.2.json", tar_sha256: "sha256:abc", blobs: 8, task_id: 900, error: null, created_at: "2026-12-25T01:05:23.315432", finished_at: "2026-12-25T01:06:23.315432" }], total: 1, store_enabled: true, store_path: "/data/image-store" });
     }
     if (path === "/api/images/bundles/export" && method === "POST") return json({ task: makeTask({ id: 901, kind: "image_bundle_export", last_status: "queued", source_image: body.source_image }), bundle_name: "vllm-ascend" }, 201);
-    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: 2, configured: true, source: "configured+known" }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured" }], total: 2 });
-    if (path === "/api/registries/quay.io/images" && method === "GET") return json({ items: [{ id: "quay.io/ascend/vllm-ascend:v0.9.2", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.2", digest: "", platforms: [], size_bytes: 0, updated_at: "" }], total: 1, registry: "quay.io" });
+    if (path === "/api/registries/refresh" && method === "POST") {
+      state.registryRefreshed = true;
+      return json({ refreshed: 2, repositories: 2, registries_checked: 1, discovered_repositories: 1, errors: [] });
+    }
+    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: state.registryRefreshed ? 3 : 2, configured: true, source: "configured+known" }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured" }], total: 2 });
+    if (path === "/api/registries/quay.io/images" && method === "GET") return json({ items: [{ id: "quay.io/ascend/vllm-ascend:v0.9.2", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.2", digest: "", platforms: [], size_bytes: 0, updated_at: "" }, ...(state.registryRefreshed ? [{ id: "quay.io/ascend/new-repo:latest", registry: "quay.io", repository: "ascend/new-repo", tag: "latest", digest: "", platforms: [], size_bytes: 0, updated_at: "" }] : [])], total: state.registryRefreshed ? 2 : 1, registry: "quay.io" });
     if (path === "/api/images/bundles/11" && method === "DELETE") return json({ ok: true });
     return json({ detail: `Not mocked: ${method} ${path}` }, 404);
   });
@@ -130,7 +136,7 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByRole("heading", { name: "镜像" })).toBeVisible();
     await expect(page).toHaveURL(/#\/images$/);
     await page.getByRole("button", { name: "模型", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "模型" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/models$/);
     await page.getByRole("button", { name: "摆渡任务", exact: true }).click();
     const search = page.getByPlaceholder("搜索任务：镜像、模型或仓库…");
@@ -140,13 +146,19 @@ test.describe("MirrorX artifact console", () => {
 
   test("model library drawer binds upstream and completes a verification task", async ({ page }) => {
     const state = await mockApi(page);
-    await page.goto("/#/models");
-    await expect(page.getByRole("heading", { name: "模型" })).toBeVisible();
+    await page.goto("/#/models/library");
+    await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+    const modelTabs = (await page.getByRole("tab").allInnerTexts()).map((name) => name.replace(/\d+/g, "").trim());
+    expect(modelTabs).toEqual(["在线搜索", "热榜", "本地模型库"]);
     await expect(page.getByText("Qwen3-Demo").first()).toBeVisible();
     await expect(page.locator("tbody .status").filter({ hasText: "未绑定上游" })).toBeVisible();
     await page.locator("tr[data-open='model']").first().click();
     await expect(page.getByRole("dialog", { name: "模型详情" })).toBeVisible();
     await expect(page.getByText("只读模型资产")).toBeVisible();
+    const tokenizerDownload = page.getByRole("link", { name: "下载 tokenizer.json" });
+    await expect(tokenizerDownload).toBeVisible();
+    await expect(tokenizerDownload).toHaveAttribute("href", /\/api\/models\/public%3AQwen3-Demo\/files\/tokenizer\.json$/);
+    await expect(tokenizerDownload).toHaveAttribute("download", "");
     await page.getByRole("button", { name: "绑定上游", exact: true }).click();
     await page.locator("#bind-repo").fill("Qwen/Qwen3-Demo");
     await page.locator("#bind-token").fill("secret-token-for-test");
@@ -164,6 +176,9 @@ test.describe("MirrorX artifact console", () => {
   test("online discovery shows dual-platform hot boards, search and download prefill", async ({ page }) => {
     const state = await mockApi(page);
     await page.goto("/#/models/hot");
+    await expect.poll(() => state.requests.some((req) => req.path === "/api/models/discovery/leaderboard" && req.search.includes("limit=30"))).toBe(true);
+    const hotTabs = (await page.getByRole("tab").allInnerTexts()).map((name) => name.replace(/\d+/g, "").trim());
+    expect(hotTabs).toEqual(["在线搜索", "热榜", "本地模型库"]);
     await expect(page.getByText("双平台热榜", { exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Hugging Face Trending" })).toBeVisible();
     await expect(page.getByRole("region", { name: "ModelScope 官方趋势" })).toBeVisible();
@@ -191,10 +206,29 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText("vllm-ascend-v0.9.2").first()).toBeVisible();
     await expect(page.getByRole("button", { name: /导入|推送/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "导出离线包", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /删除/ })).toHaveCount(0);
+    const tableText = await page.locator("table.ledger").innerText();
+    expect(tableText).toContain("09:05:23");
+    expect(tableText).not.toContain("01:05:23");
+    expect(tableText).not.toContain("8 小时前");
+    await expect(page.getByRole("button", { name: "查看任务", exact: true })).toBeVisible();
+    await page.getByText("vllm-ascend-v0.9.2").first().click();
+    const detail = page.getByRole("dialog", { name: "离线镜像包详情" });
+    await expect(detail).toBeVisible();
+    await expect(detail.getByRole("link", { name: "下载 tar" })).toHaveAttribute("href", /\/api\/images\/bundles\/11\/download\/tar$/);
+    await expect(detail.getByRole("link", { name: "下载 sidecar" })).toHaveAttribute("href", /\/api\/images\/bundles\/11\/download\/sidecar$/);
+    await expect(detail.getByRole("button", { name: /删除/ })).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: "查看导出任务 #900" })).toBeVisible();
+    await detail.getByRole("button", { name: "关闭详情" }).click();
+    await expect(detail).toBeHidden();
 
     await page.getByRole("tab", { name: /Registry 浏览/ }).click();
     await expect(page.getByText("ascend/vllm-ascend").first()).toBeVisible();
-    await page.getByRole("button", { name: "同步", exact: true }).click();
+    await page.getByRole("button", { name: "刷新 Registry 目录与标签" }).click();
+    await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/registries/refresh")).toBe(true);
+    await expect(page.getByText(/已检查 1 个受管 Registry，发现 1 个仓库/)).toBeVisible();
+    await expect(page.getByText("ascend/new-repo").first()).toBeVisible();
+    await page.locator("table.ledger tbody tr").filter({ hasText: "ascend/vllm-ascend" }).getByRole("button", { name: "同步", exact: true }).click();
     const syncDialog = page.getByRole("dialog", { name: "新建镜像摆渡任务" });
     await expect(syncDialog).toBeVisible();
     await syncDialog.locator("#sync-target").fill("harbor.local/demo/vllm-ascend:v0.9.2");
@@ -221,12 +255,14 @@ test.describe("MirrorX artifact console", () => {
   test("tasks page opens the new-task dialog directly with a model download tab and lists model tasks without a retry button", async ({ page }) => {
     const state = await mockApi(page);
     state.tasks = [
+      makeTask({ id: 4, kind: "image_bundle_export", source_image: "quay.io/ascend/vllm-ascend:v0.9.2", target_image: "vllm-ascend-v0.9.2.tar", last_status: "running", phase: "pulling", progress_current: 1, progress_total: 4, progress_unit: "stages" }),
       makeTask({ id: 2, kind: "model_pull", source_image: "Systran/faster-whisper-tiny", target_image: "/mnt/model/faster-whisper-tiny", last_status: "failed", phase: "failed", spec: { provider: "huggingface", repo_id: "Systran/faster-whisper-tiny", revision: "main", dir_name: "faster-whisper-tiny" } }),
       makeTask({ id: 3, kind: "model_verify", source_image: "Qwen/Qwen3-Demo", target_image: "上游一致性校验", last_status: "failed", phase: "failed", spec: { model_id: "public:Qwen3-Demo" } }),
     ];
     await page.goto("/#/tasks");
     await expect(page.getByRole("button", { name: "搜索镜像", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "搜索模型", exact: true })).toHaveCount(0);
+    await expect(page.getByText("1/4 步").first()).toBeVisible();
     await page.getByRole("button", { name: "新任务", exact: true }).click();
     await expect(page.getByRole("heading", { name: "新建同步任务" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "单个任务" })).toBeVisible();
@@ -303,7 +339,7 @@ test.describe("MirrorX artifact console", () => {
     await page.reload();
     await expect(page.getByText("双平台热榜", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: /模型库/ }).first().click();
-    await expect(page).toHaveURL(/#\/models$/);
-    await expect(page.getByRole("heading", { name: "模型" })).toBeVisible();
+    await expect(page).toHaveURL(/#\/models\/library$/);
+    await expect(page.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
   });
 });

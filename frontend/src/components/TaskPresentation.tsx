@@ -255,6 +255,12 @@ export function taskProgressInfo(task: SyncTask): TaskProgressInfo | null {
         detail: [`${phase ?? '进行中'} · ${fmtAmount(current)} / ${fmtAmount(total)}`, ...extras].join(' · '),
       };
     }
+    if (unit === 'stages') {
+      return {
+        short: `${current}/${total} 步`,
+        detail: [phase ?? '进行中', `${percent}%`, ...extras].join(' · '),
+      };
+    }
     return {
       short: `${current}/${total}`,
       detail: [phase ?? `${percent}%`, ...extras].join(' · '),

@@ -527,17 +527,21 @@ def _revert_pre_started(task_id: int) -> None:
         recovery_db.close()
 
 
-def _persist_task_state(task_id: int, status: str, error: str) -> None:
+def _persist_task_state(task_id: int, status: str, error: str, *, phase: str | None = None) -> None:
     """Persist a final task state using a fresh DB session (recovery paths).
 
     Used when an execution is cancelled or crashes, after the original
     session may be unusable. Idempotent - safe to call multiple times.
+    ``phase`` lets artifact operations override the phase they stopped in
+    (e.g. "cancelled") without changing legacy sync-task behaviour.
     """
     db = SessionLocal()
     try:
         task = db.get(SyncTask, task_id)
         if task:
             task.last_status = status
+            if phase is not None:
+                task.phase = phase
             db.commit()
 
         running_log = db.query(SyncLog).filter(
@@ -596,6 +600,7 @@ class OperationContext:
         self.task_id = task_id
         self.SessionLocal = SessionLocal
         self._lines: list[str] = []
+        self._persisted_lines = 0
 
     def emit(self, line: object) -> None:
         text = str(line).rstrip()
@@ -606,10 +611,54 @@ class OperationContext:
             buf = _stream_buffers.get(self.task_id)
             if buf is not None:
                 buf.append(text)
+        # SSE reads the in-memory buffer, but GET /logs reads the SyncLog row.
+        # Mirror what has been emitted so far into the running row so opening
+        # the task inspector immediately shows the start/stage lines. The final
+        # full output is still overwritten by _execute_operation_locked.
+        self._persist_running_log()
 
     @property
     def lines(self) -> list[str]:
         return self._lines
+
+    @staticmethod
+    def _render_output(lines: list[str]) -> str:
+        return "\n".join(lines[-2000:])[-100000:]
+
+    def _persist_running_log(self) -> None:
+        """Best-effort mirror of emitted lines into the running SyncLog row.
+
+        Runs for every emitted line (skopeo output and stage messages are
+        sparse). Any DB error is swallowed and retried by the next emit: the
+        log mirror must never break the operation itself, and the completion
+        path writes the authoritative full output again.
+        """
+        if self._persisted_lines >= len(self._lines):
+            return
+        db = None
+        try:
+            db = self.SessionLocal()
+            running_log = (
+                db.query(SyncLog)
+                .filter(SyncLog.task_id == self.task_id, SyncLog.status == "running")
+                .order_by(SyncLog.id.desc())
+                .first()
+            )
+            if running_log is None:
+                return
+            running_log.output = self._render_output(self._lines)
+            db.commit()
+            self._persisted_lines = len(self._lines)
+        except Exception:
+            logger.debug("Failed to persist running log for task %d", self.task_id, exc_info=True)
+            try:
+                if db is not None:
+                    db.rollback()
+            except Exception:
+                pass
+        finally:
+            if db is not None:
+                db.close()
 
     def update_task(self, **fields) -> None:
         db = self.SessionLocal()
@@ -625,6 +674,7 @@ class OperationContext:
             logger.exception("Failed to update operation progress for task %d", self.task_id)
         finally:
             db.close()
+        self._persist_running_log()
 
     def session(self):
         return self.SessionLocal()
@@ -655,7 +705,7 @@ async def execute_operation(task_id: int, pre_started: bool = False, force: bool
             cancelled = _is_cancel_requested(task_id)
             status = "cancelled" if cancelled else "failed"
             error = "Task cancelled by user" if cancelled else "Task cancelled (service shutdown)"
-            _persist_task_state(task_id, status, error)
+            _persist_task_state(task_id, status, error, phase=status)
             raise
     finally:
         unregister_execution(task_id)
@@ -737,7 +787,7 @@ async def _execute_operation_locked(
         db.commit()
         running_log.finished_at = finished_at
         running_log.status = "success" if success else "failed"
-        running_log.output = "\n".join(ctx.lines[-2000:])[-100000:]
+        running_log.output = ctx._render_output(ctx.lines)
         running_log.error = "" if success else error
         db.commit()
         if not success:
@@ -748,11 +798,11 @@ async def _execute_operation_locked(
         cancelled = _is_cancel_requested(task_id)
         status = "cancelled" if cancelled else "failed"
         error = "Task cancelled by user" if cancelled else "Task cancelled (service shutdown)"
-        _persist_task_state(task_id, status, error)
+        _persist_task_state(task_id, status, error, phase=status)
         raise
     except BaseException as exc:
         logger.exception("Unexpected error in operation task %d", task_id)
-        _persist_task_state(task_id, "failed", str(exc)[:1000])
+        _persist_task_state(task_id, "failed", str(exc)[:1000], phase="failed")
     finally:
         clear_stream_buffer(task_id)
         db.close()

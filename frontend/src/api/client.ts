@@ -34,6 +34,16 @@ import type {
 const BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const TIMEOUT_MS = 30000;
 
+/** Direct browser-download URLs (returned with Content-Disposition by the backend). */
+export function imageBundleDownloadUrl(id: number, kind: 'tar' | 'sidecar'): string {
+  return `${BASE_URL}/images/bundles/${id}/download/${kind}`;
+}
+
+export function modelFileDownloadUrl(modelId: string, filePath: string): string {
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  return `${BASE_URL}/models/${encodeURIComponent(modelId)}/files/${encodedPath}`;
+}
+
 // ── Request Helper ─────────────────────────────────────────────
 
 /** Preserve the original detail for callers while deriving a readable message. */
@@ -328,6 +338,6 @@ export const apiClient = {
     const qs = params.toString();
     return request(`/registries/${encodeURIComponent(registry)}/images${qs ? `?${qs}` : ''}`);
   },
-  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { repository: string; error: string }[]; repositories: number }> =>
+  refreshRegistries: (registry = ''): Promise<{ refreshed: number; errors: { registry?: string; repository?: string; error: string }[]; repositories: number; registries_checked?: number; discovered_repositories?: number }> =>
     request(`/registries/refresh${registry ? `?registry=${encodeURIComponent(registry)}` : ''}`, { method: 'POST' }),
 };

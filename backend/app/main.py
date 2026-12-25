@@ -326,12 +326,17 @@ async def generic_exception_handler(request: Request, exc: Exception):
 
 from app.features.tasks.controller import router as tasks_router  # noqa: E402
 from app.api.agent import router as agent_router  # noqa: E402
+from app.features.artifacts.download_controller import router as artifacts_router  # noqa: E402
 from app.features.models.controller import router as models_router  # noqa: E402
 from app.features.images.controller import router as images_router  # noqa: E402
 from app.features.images.bundle_controller import router as bundles_router  # noqa: E402
 
 app.include_router(tasks_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
+# Artifact downloads are registered before the models/images routers: their
+# `/models/{model_id}/files/{file_path:path}` and bundle `/download/*` routes
+# must always win over the shorter resource routes.
+app.include_router(artifacts_router, prefix="/api")
 app.include_router(models_router, prefix="/api")
 app.include_router(images_router, prefix="/api")
 app.include_router(bundles_router, prefix="/api")

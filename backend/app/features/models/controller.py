@@ -55,7 +55,7 @@ def refresh_models(db: Session = Depends(get_db)):
 @router.get("/discovery/leaderboard")
 def discovery_leaderboard(
     provider: str = Query(...),
-    limit: int = Query(10, ge=1, le=10),
+    limit: int = Query(10, ge=1, le=30),
     refresh: bool = Query(False),
 ):
     if provider not in ("huggingface", "modelscope"):
