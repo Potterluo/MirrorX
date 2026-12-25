@@ -34,6 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { taskKeys } from '@/hooks/useTasks';
 import type { ImageBundle, RegistryImage, RegistryInfo, SyncTask } from '@/types';
 import { formatBytes, formatDateTime, formatRelative, kindLabel } from '@/lib/artifacts';
+import { copyText } from '@/lib/clipboard';
 
 export type ImagesTab = 'search' | 'local' | 'registry';
 
@@ -381,6 +382,16 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   const bundlePage = Math.min(bundlesPage, bundleTotalPages);
   const pagedBundles = bundles.slice((bundlePage - 1) * bundlesPageSize, bundlePage * bundlesPageSize);
 
+  async function copyRegistryReference(image: RegistryImage) {
+    const reference = `${image.registry}/${image.repository}:${image.tag}`;
+    try {
+      await copyText(reference);
+      toast.success(`已复制 ${reference}`);
+    } catch {
+      toast.error('复制失败，请检查浏览器剪贴板权限');
+    }
+  }
+
   return (
     <div className="view">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
@@ -600,7 +611,17 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                           </span>
                         ) : null}
                         {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
-                        <span className="ml-auto">
+                        <span className="ml-auto flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            className="h-6 gap-1 px-1.5 text-[11px]"
+                            title="复制 镜像名:标签"
+                            onClick={() => void copyRegistryReference(image)}
+                          >
+                            <CopyIcon size={11} />复制镜像名:标签
+                          </Button>
                           <Button type="button" size="xs" variant="outline" onClick={() => { setExportPlatform('__all__'); setExportTarget(image); }}>
                             <DownloadIcon size={11} />导出离线包
                           </Button>

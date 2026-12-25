@@ -236,6 +236,12 @@ test.describe("MirrorX artifact console", () => {
 
   test("images page exports only and registry browser groups repos, tags and direct exports", async ({ page }) => {
     const state = await mockApi(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async (text) => { window.__copiedText = text; } },
+      });
+    });
     await page.goto("/#/images/local");
     await expect(page.getByText("vllm-ascend-v0.9.2").first()).toBeVisible();
     await expect(page.getByRole("button", { name: /导入|推送/ })).toHaveCount(0);
@@ -269,6 +275,14 @@ test.describe("MirrorX artifact console", () => {
     await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText("amd64");
     await expect(repoDrawer.locator("[data-registry-tag='v0.9.2']")).toContainText(/sha256:a{20,}/);
     await expect(repoDrawer.locator("[data-registry-tag='v0.9.1']")).toBeVisible();
+    const copyReference = repoDrawer.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "复制镜像名:标签", exact: true });
+    const exportReference = repoDrawer.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "导出离线包", exact: true });
+    await expect(copyReference).toBeVisible();
+    const [copyBox, exportBox] = await Promise.all([copyReference.boundingBox(), exportReference.boundingBox()]);
+    expect(copyBox && exportBox && copyBox.x < exportBox.x).toBe(true);
+    await copyReference.click();
+    await expect.poll(() => page.evaluate(() => window.__copiedText)).toBe("quay.io/ascend/vllm-ascend:v0.9.2");
+    await expect(page.getByText(/已复制 quay\.io\/ascend\/vllm-ascend:v0\.9\.2/).first()).toBeVisible();
     await repoDrawer.getByRole("button", { name: "关闭仓库详情" }).click();
     await expect(repoDrawer).toBeHidden();
 
