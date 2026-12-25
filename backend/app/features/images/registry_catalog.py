@@ -367,6 +367,9 @@ class CatalogDiscovery:
     base_url: str = ""
     scheme: str = ""
     excluded_repositories: int = 0
+    # Optional per-tag metadata captured from Harbor artifacts (digest, size,
+    # platforms). Registry v2 tags/list has no such metadata.
+    tag_details: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
 
 
 # ── Client ─────────────────────────────────────────────────────
@@ -877,6 +880,15 @@ async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscove
                 raw_tags = artifact.get("tags") or []
                 if not isinstance(raw_tags, list):
                     continue
+                raw_digest = artifact.get("digest")
+                digest = raw_digest.strip() if isinstance(raw_digest, str) else ""
+                raw_size = artifact.get("size")
+                size_bytes = int(raw_size) if isinstance(raw_size, (int, float)) and raw_size > 0 else 0
+                extra = artifact.get("extra_attrs") if isinstance(artifact.get("extra_attrs"), dict) else {}
+                platform_obj = artifact.get("platform") if isinstance(artifact.get("platform"), dict) else {}
+                os_name = extra.get("os") or platform_obj.get("os") or ""
+                arch = extra.get("architecture") or platform_obj.get("architecture") or ""
+                platforms = [f"{os_name}/{arch}"] if isinstance(os_name, str) and isinstance(arch, str) and os_name and arch else []
                 for raw_tag in raw_tags:
                     tag = raw_tag.get("name") if isinstance(raw_tag, dict) else raw_tag if isinstance(raw_tag, str) else None
                     if not isinstance(tag, str) or not _TAG_RE.fullmatch(tag) or tag in seen:
@@ -885,6 +897,12 @@ async def _discover_harbor(client: RegistryCatalogClient, result: CatalogDiscove
                         break
                     seen.add(tag)
                     tags.append(tag)
+                    if digest or size_bytes or platforms:
+                        result.tag_details.setdefault(full, {})[tag] = {
+                            "digest": digest,
+                            "size_bytes": size_bytes,
+                            "platforms": platforms,
+                        }
             if len(artifacts) < artifact_page_size or len(tags) >= max_tags:
                 break
             page += 1

@@ -1,9 +1,10 @@
 /** Image artifact management: offline export bundles and read-only registry browser. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangleIcon,
+  ChevronRightIcon,
   ClockIcon,
   CopyIcon,
   DownloadIcon,
@@ -21,7 +22,6 @@ import {
 
 import { apiClient, imageBundleDownloadUrl } from '@/api/client';
 import { ImageSearchPanel } from '@/components/ImageSearchPanel';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -47,18 +47,158 @@ function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
+type RegistryRepoNode = {
+  name: string;
+  path: string;
+  children: RegistryRepoNode[];
+  images: RegistryImage[];
+};
+
+function buildRegistryTree(images: RegistryImage[]): RegistryRepoNode[] {
+  const roots: RegistryRepoNode[] = [];
+  const byPath = new Map<string, RegistryRepoNode>();
+  for (const image of images) {
+    const segments = image.repository.split('/').filter(Boolean);
+    let siblings = roots;
+    let parentPath = '';
+    let node: RegistryRepoNode | undefined;
+    for (const segment of segments) {
+      const path = parentPath ? `${parentPath}/${segment}` : segment;
+      node = byPath.get(path);
+      if (!node) {
+        node = { name: segment, path, children: [], images: [] };
+        byPath.set(path, node);
+        siblings.push(node);
+      }
+      parentPath = path;
+      siblings = node.children;
+    }
+    if (node) node.images.push(image);
+  }
+  const sortNodes = (nodes: RegistryRepoNode[]) => {
+    nodes.sort((a, b) => a.path.localeCompare(b.path));
+    for (const node of nodes) {
+      sortNodes(node.children);
+      node.images.sort((a, b) => a.tag.localeCompare(b.tag));
+    }
+  };
+  sortNodes(roots);
+  return roots;
+}
+
+function countRegistryRepos(node: RegistryRepoNode): number {
+  return (node.images.length > 0 ? 1 : 0) + node.children.reduce((sum, child) => sum + countRegistryRepos(child), 0);
+}
+
+function RegistryTree({
+  images,
+  expandedRepos,
+  onToggleRepo,
+  onExport,
+}: {
+  images: RegistryImage[];
+  expandedRepos: Set<string>;
+  onToggleRepo: (path: string) => void;
+  onExport: (image: RegistryImage) => void;
+}) {
+  const tree = useMemo(() => buildRegistryTree(images), [images]);
+  const [collapsedNamespaces, setCollapsedNamespaces] = useState<Set<string>>(new Set());
+  const toggleNamespace = (path: string) => {
+    setCollapsedNamespaces((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const renderNode = (node: RegistryRepoNode, depth: number): ReactNode => {
+    const indent = { marginLeft: depth * 16 };
+    if (node.images.length === 0) {
+      const open = !collapsedNamespaces.has(node.path);
+      return (
+        <div key={node.path} style={indent}>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => toggleNamespace(node.path)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
+          >
+            <ChevronRightIcon className={`size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground/80" />
+            <span className="font-mono text-xs font-medium text-foreground">{node.name}</span>
+            <span className="text-[10.5px] text-muted-foreground">{countRegistryRepos(node)} 个仓库</span>
+          </button>
+          {open ? <div className="space-y-0.5">{node.children.map((child) => renderNode(child, depth + 1))}</div> : null}
+        </div>
+      );
+    }
+    const open = expandedRepos.has(node.path);
+    const tags = node.images;
+    return (
+      <div key={node.path} style={indent}>
+        <button
+          type="button"
+          data-registry-repo={node.path}
+          aria-expanded={open}
+          onClick={() => onToggleRepo(node.path)}
+          className="flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-secondary/70"
+        >
+          <ChevronRightIcon className={`mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`} />
+          <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
+            <PackageIcon className="size-3.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-mono text-[12.5px] font-medium text-foreground">{node.path}</span>
+            <span className="mt-1 flex flex-wrap items-center gap-1">
+              {tags.slice(0, 5).map((image) => (
+                <span key={image.id} className="tag-chip">{image.tag}</span>
+              ))}
+              {tags.length > 5 ? <span className="text-[10.5px] text-muted-foreground">+{tags.length - 5}</span> : null}
+              <span className="ml-1 text-[10.5px] text-muted-foreground">{tags.length} 个标签</span>
+            </span>
+          </span>
+        </button>
+        {open ? (
+          <div className="mb-1 ml-[22px] overflow-hidden rounded-lg border border-border/70 bg-background/60">
+            {tags.map((image) => (
+              <div key={image.id} data-registry-tag={image.tag} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-3 py-2 last:border-b-0">
+                <span className="tag-chip is-hot">{image.tag}</span>
+                {image.digest ? (
+                  <span className="min-w-0 truncate font-mono text-[10.5px] text-muted-foreground" title={image.digest}>
+                    {image.digest.length > 24 ? `${image.digest.slice(0, 24)}…` : image.digest}
+                  </span>
+                ) : null}
+                {image.platforms.length ? (
+                  <span className="inline-flex flex-wrap gap-1">
+                    {image.platforms.map((platform) => (
+                      <span key={platform} className="platform">{platform.replace('linux/', '')}</span>
+                    ))}
+                  </span>
+                ) : null}
+                {image.size_bytes ? <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(image.size_bytes)}</span> : null}
+                <span className="ml-auto">
+                  <Button type="button" size="xs" variant="outline" onClick={() => onExport(image)}>
+                    <DownloadIcon size={11} />导出离线包
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {node.children.length ? <div className="space-y-0.5">{node.children.map((child) => renderNode(child, depth + 1))}</div> : null}
+      </div>
+    );
+  };
+
+  return <div className="space-y-0.5">{tree.map((node) => renderNode(node, 0))}</div>;
+}
+
 const STATE_META: Record<string, { label: string; cls: string }> = {
   exported: { label: '已导出', cls: 'is-success' },
   exporting: { label: '导出中', cls: 'is-info' },
   failed: { label: '失败', cls: 'is-danger' },
 };
-
-function registrySourceMeta(_item: RegistryInfo): {
-  label: string;
-  variant: 'success';
-} {
-  return { label: '受管', variant: 'success' };
-}
 
 function SyncDialog({
   initialSource,
@@ -147,6 +287,7 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
   const [registryError, setRegistryError] = useState('');
   const [refreshingRegistry, setRefreshingRegistry] = useState(false);
   const [registryNotice, setRegistryNotice] = useState('');
+  const [expandedRepos, setExpandedRepos] = useState<Set<string>>(new Set());
   const [exportTarget, setExportTarget] = useState<RegistryImage | null>(null);
   const [exportPlatform, setExportPlatform] = useState('__all__');
   const [exportingRegistryImage, setExportingRegistryImage] = useState(false);
@@ -297,6 +438,15 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
     }
   };
 
+  const toggleExpandedRepo = (path: string) => {
+    setExpandedRepos((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
   return (
     <div className="view">
       <div className="page-head">
@@ -396,9 +546,8 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
       ) : (
         <div>
           <div className="stat-line">
-            <span className="stat"><b>{registries.length}</b>受管 Registry</span><span className="divider">·</span>
-            <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b>已发现镜像</span>
-            <span className="chip chip-outline"><ServerIcon size={11} />仅显示已配置</span>
+            <span className="stat"><b>{registries.length}</b> 个 Registry</span><span className="divider">·</span>
+            <span className="stat"><b>{registries.reduce((sum, item) => sum + item.count, 0)}</b> 个镜像</span>
           </div>
           <p className="panel-note mb-3">
             这里只显示 <code className="font-mono">MANAGED_REGISTRIES</code> 中的 Registry。刷新可读取镜像列表；Harbor 私有项目请先在 <code className="font-mono">auth.json</code> 填写账号。导出离线包不用先同步。
@@ -422,26 +571,17 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
           ) : (
             <div className="registry-layout">
               <aside className="registry-list" aria-label="Registry 列表">
-                <div className="registry-list-head">受管 Registry</div>
+                <div className="registry-list-head">Registry</div>
                 {registries.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     className={`registry-item ${registry === item.id ? 'is-active' : ''}`}
-                    style={{ alignItems: 'flex-start' }}
-                    onClick={() => { if (item.id !== registry) { setRegistry(item.id); setRegistryImages([]); } }}
+                    onClick={() => { if (item.id !== registry) { setRegistry(item.id); setRegistryImages([]); setExpandedRepos(new Set()); } }}
                   >
-                    <span className="dot" style={{ marginTop: 5 }} />
-                    <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
-                      <span className="registry-item-name">{item.label}</span>
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        {(() => {
-                          const meta = registrySourceMeta(item);
-                          return <Badge variant={meta.variant} className="h-4 px-1.5 text-[10px]">{meta.label}</Badge>;
-                        })()}
-                        <span className="count">{item.count} 个镜像</span>
-                      </span>
-                    </span>
+                    <span className="dot" />
+                    <span className="registry-item-name">{item.label}</span>
+                    <span className="count">{item.count} 个镜像</span>
                   </button>
                 ))}
               </aside>
@@ -449,24 +589,20 @@ export function ImagesPage({ search, tab, onTabChange, onSearchChange, openExpor
                 {registryLoading && registryImages.length === 0 ? (
                   <div className="empty"><LoaderCircleIcon size={18} className="spin" /><strong>正在读取镜像…</strong></div>
                 ) : registryImages.length ? (
-                  <div className="table-wrap">
-                    <table className="ledger" style={{ minWidth: 820 }}>
-                      <thead><tr><th>仓库 / 标签</th><th>Digest</th><th>平台</th><th>大小</th><th>操作</th></tr></thead>
-                      <tbody>
-                        {registryImages.map((image) => (
-                          <tr key={image.id}>
-                            <td><div className="cell-main mono">{image.repository}</div><div className="cell-sub"><span className="tag-chip is-hot">{image.tag}</span></div></td>
-                            <td><span className="digest">{image.digest || '缓存中暂无 digest'}</span></td>
-                            <td><div className="platform-pills">{image.platforms.length ? image.platforms.slice(0, 3).map((item) => <span key={item} className="platform">{item.replace('linux/', '')}</span>) : <span className="faint">—</span>}</div></td>
-                            <td className="mono-nowrap">{image.size_bytes ? formatBytes(image.size_bytes) : '—'}</td>
-                            <td><div className="row-actions">
-                              <Button type="button" size="xs" variant="outline" onClick={() => { setExportPlatform('__all__'); setExportTarget(image); }}><DownloadIcon size={11} />导出离线包</Button>
-                              <Button type="button" size="xs" variant="outline" onClick={() => setSyncInitial(`${image.registry}/${image.repository}:${image.tag}`)}><PlayIcon size={11} />同步</Button>
-                            </div></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
+                      <span>{new Set(registryImages.map((image) => image.repository)).size} 个仓库 · {registryImages.length} 个标签</span>
+                      <span>点仓库展开标签和详情</span>
+                    </div>
+                    <div className="p-2">
+                      <RegistryTree
+                        key={registry}
+                        images={registryImages}
+                        expandedRepos={expandedRepos}
+                        onToggleRepo={toggleExpandedRepo}
+                        onExport={(image) => { setExportPlatform('__all__'); setExportTarget(image); }}
+                      />
+                    </div>
                   </div>
                 ) : (
                   currentRegistry?.configured && currentRegistry.count === 0 ? (

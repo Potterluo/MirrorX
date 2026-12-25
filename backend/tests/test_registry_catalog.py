@@ -1071,6 +1071,34 @@ def test_refresh_with_explicit_registry_only_processes_configured_registry(db_se
     assert discovery_calls == [] and result3["registries_checked"] == 0 and result3["errors"] == []
 
 
+def test_refresh_persists_harbor_tag_details(db_session, monkeypatch, tmp_path):
+    _base_settings(monkeypatch, tmp_path, managed="harbor.example.com")
+    _fake_discovery(
+        monkeypatch,
+        {
+            "harbor.example.com": CatalogDiscovery(
+                registry="harbor.example.com",
+                repositories=["library/alpine"],
+                tags={"library/alpine": ["3.20"]},
+                tag_details={
+                    "library/alpine": {
+                        "3.20": {"digest": "sha256:a", "size_bytes": 123456, "platforms": ["linux/amd64"]}
+                    }
+                },
+            )
+        },
+    )
+    result = asyncio.run(bundle_service.refresh_registry_cache(db_session))
+    assert result["errors"] == []
+    row = db_session.query(RegistryImage).one()
+    assert row.digest == "sha256:a"
+    assert row.size_bytes == 123456
+    assert json.loads(row.platforms_json) == ["linux/amd64"]
+    listing = bundle_service.list_registry_images(db_session, registry="harbor.example.com")
+    item = listing["items"][0]
+    assert item["digest"] == "sha256:a" and item["size_bytes"] == 123456 and item["platforms"] == ["linux/amd64"]
+
+
 # ── API contract ───────────────────────────────────────────────
 
 
@@ -1210,7 +1238,12 @@ def test_discover_harbor_projects_repositories_and_artifact_tags(tmp_path, monke
             return httpx.Response(
                 200,
                 json=[
-                    {"digest": "sha256:a", "tags": [{"name": "3.20"}, {"name": "latest"}]},
+                    {
+                        "digest": "sha256:a",
+                        "size": 123456,
+                        "extra_attrs": {"os": "linux", "architecture": "amd64"},
+                        "tags": [{"name": "3.20"}, {"name": "latest"}],
+                    },
                     {"digest": "sha256:b", "tags": [{"name": "latest"}, {"name": "bad tag!"}]},
                 ],
             )
@@ -1227,6 +1260,11 @@ def test_discover_harbor_projects_repositories_and_artifact_tags(tmp_path, monke
         "library/alpine": ["3.20", "latest"],
         "library/org/app": ["v1"],
         "team/vllm-ascend": ["v0.9.2"],
+    }
+    assert result.tag_details["library/alpine"]["3.20"] == {
+        "digest": "sha256:a",
+        "size_bytes": 123456,
+        "platforms": ["linux/amd64"],
     }
     assert result.base_url == "https://harbor.example.com"
     assert seen[0] == "/v2/_catalog" and "/api/v2.0/systeminfo" in seen

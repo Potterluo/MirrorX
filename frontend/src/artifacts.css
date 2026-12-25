@@ -928,15 +928,15 @@ select.ctrl {
   flex: 1;
   overflow: hidden;
   font-family: "Geist Mono Variable", ui-monospace, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .registry-item .count {
   color: var(--faint);
-  font-family: "Geist Mono Variable", ui-monospace, Consolas, monospace;
-  font-size: 9.5px;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
 .tag-list {

@@ -125,9 +125,17 @@ async function mockApi(page) {
       state.registryRefreshed = true;
       return json({ refreshed: 2, repositories: 2, registries_checked: 1, discovered_repositories: 1, errors: [], excluded_repositories: 1 });
     }
-    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: state.registryRefreshed ? 3 : 2, configured: true, source: "configured", tls_verify: true }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured", tls_verify: true }], total: 2 });
+    if (path === "/api/registries" && method === "GET") return json({ items: [{ id: "quay.io", label: "quay.io", online: true, count: state.registryRefreshed ? 4 : 3, configured: true, source: "configured", tls_verify: true }, { id: "harbor.example.com", label: "harbor.example.com", online: true, count: 0, configured: true, source: "configured", tls_verify: true }], total: 2 });
     if (path === "/api/registries/harbor.example.com/images" && method === "GET") return json({ items: [], total: 0, registry: "harbor.example.com" });
-    if (path === "/api/registries/quay.io/images" && method === "GET") return json({ items: [{ id: "quay.io/ascend/vllm-ascend:v0.9.2", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.2", digest: "", platforms: [], size_bytes: 0, updated_at: "" }, ...(state.registryRefreshed ? [{ id: "quay.io/ascend/new-repo:latest", registry: "quay.io", repository: "ascend/new-repo", tag: "latest", digest: "", platforms: [], size_bytes: 0, updated_at: "" }] : [])], total: state.registryRefreshed ? 2 : 1, registry: "quay.io" });
+    if (path === "/api/registries/quay.io/images" && method === "GET") {
+      const items = [
+        { id: "quay.io/ascend/vllm-ascend:v0.9.2", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.2", digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", platforms: ["linux/amd64", "linux/arm64"], size_bytes: 1200000, updated_at: "" },
+        { id: "quay.io/ascend/vllm-ascend:v0.9.1", registry: "quay.io", repository: "ascend/vllm-ascend", tag: "v0.9.1", digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", platforms: ["linux/amd64"], size_bytes: 1100000, updated_at: "" },
+        { id: "quay.io/ascend/team/sub/app:latest", registry: "quay.io", repository: "ascend/team/sub/app", tag: "latest", digest: "", platforms: [], size_bytes: 0, updated_at: "" },
+        ...(state.registryRefreshed ? [{ id: "quay.io/ascend/new-repo:latest", registry: "quay.io", repository: "ascend/new-repo", tag: "latest", digest: "", platforms: [], size_bytes: 0, updated_at: "" }] : []),
+      ];
+      return json({ items, total: items.length, registry: "quay.io" });
+    }
     if (path === "/api/images/bundles/11" && method === "DELETE") return json({ ok: true });
     return json({ detail: `Not mocked: ${method} ${path}` }, 404);
   });
@@ -225,7 +233,7 @@ test.describe("MirrorX artifact console", () => {
     await expect(dialog).toBeHidden();
   });
 
-  test("images page exports only and registry browser creates a normal sync task", async ({ page }) => {
+  test("images page exports only and registry browser groups repos, tags and direct exports", async ({ page }) => {
     const state = await mockApi(page);
     await page.goto("/#/images/local");
     await expect(page.getByText("vllm-ascend-v0.9.2").first()).toBeVisible();
@@ -248,26 +256,26 @@ test.describe("MirrorX artifact console", () => {
     await expect(detail).toBeHidden();
 
     await page.getByRole("tab", { name: /Registry 浏览/ }).click();
-    await expect(page.getByText("ascend/vllm-ascend").first()).toBeVisible();
+    await expect(page.locator("[data-registry-repo='ascend/vllm-ascend']")).toBeVisible();
+    await expect(page.locator("[data-registry-repo='ascend/team/sub/app']")).toBeVisible();
+    await expect(page.getByText("受管", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "同步", exact: true })).toHaveCount(0);
+    await expect(page.getByText("ascend/vllm-ascend", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("2 个仓库 · 3 个标签", { exact: true })).toBeVisible();
+    await page.locator("[data-registry-repo='ascend/vllm-ascend']").click();
+    await expect(page.locator("[data-registry-tag='v0.9.2']")).toContainText("amd64");
+    await expect(page.locator("[data-registry-tag='v0.9.2']")).toContainText(/sha256:a+…/);
+    await expect(page.locator("[data-registry-tag='v0.9.1']")).toBeVisible();
+
     await page.getByRole("button", { name: "刷新目录", exact: true }).click();
     await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/registries/refresh")).toBe(true);
     await expect(page.getByText(/刷新完成：发现 1 个仓库，更新 2 个标签/)).toBeVisible();
     await expect(page.getByText(/已隐藏 1 个缓存仓库/)).toBeVisible();
-    await expect(page.getByText("ascend/new-repo").first()).toBeVisible();
-    await page.locator("table.ledger tbody tr").filter({ hasText: "ascend/vllm-ascend" }).getByRole("button", { name: "同步", exact: true }).click();
-    const syncDialog = page.getByRole("dialog", { name: "新建镜像摆渡任务" });
-    await expect(syncDialog).toBeVisible();
-    await syncDialog.locator("#sync-target").fill("harbor.local/demo/vllm-ascend:v0.9.2");
-    await syncDialog.getByRole("button", { name: "开始同步" }).click();
-    await expect.poll(() => state.requests.some((req) => req.method === "POST" && req.path === "/api/tasks")).toBe(true);
-    const created = state.requests.find((req) => req.method === "POST" && req.path === "/api/tasks");
-    expect(created.body.source_image).toBe("quay.io/ascend/vllm-ascend:v0.9.2");
-    expect(created.body.target_image).toBe("harbor.local/demo/vllm-ascend:v0.9.2");
-    expect(created.body.task_type).toBe("once");
-    await expect(syncDialog).toBeHidden();
+    await expect(page.locator("[data-registry-repo='ascend/new-repo']")).toBeVisible();
+    await expect(page.getByText("3 个仓库 · 4 个标签", { exact: true })).toBeVisible();
+    await expect(page.locator("[data-registry-tag='v0.9.2']")).toBeVisible();
 
-    const row = page.locator("table.ledger tbody tr").filter({ hasText: "ascend/vllm-ascend" });
-    await row.getByRole("button", { name: "导出离线包", exact: true }).click();
+    await page.locator("[data-registry-tag='v0.9.2']").getByRole("button", { name: "导出离线包", exact: true }).click();
     const exportDialog = page.getByRole("dialog", { name: "导出离线镜像包" });
     await expect(exportDialog).toBeVisible();
     await expect(exportDialog.getByText("quay.io/ascend/vllm-ascend:v0.9.2", { exact: true })).toBeVisible();
@@ -388,8 +396,7 @@ test.describe("MirrorX artifact console", () => {
     await expect(page.getByText("IMAGE_STORE_PATH · /data/image-store").first()).toBeVisible();
     await page.getByRole("tab", { name: "Registry 浏览" }).click();
     await expect(page.getByText(/MANAGED_REGISTRIES/).first()).toBeVisible();
-    await expect(page.getByText("受管", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("仅显示已配置", { exact: true })).toBeVisible();
+    await expect(page.getByText("2 个仓库 · 3 个标签", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
     await expect(page.locator("footer")).toBeVisible();
   });

@@ -394,7 +394,17 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
         key = (_registry_key(row.registry), repo_name, row.tag or "latest")
         cached_rows.setdefault(key, row)
 
-    def _upsert(reg: str, repo: str, tag: str, *, source: str, touch_updated: bool) -> bool:
+    def _upsert(
+        reg: str,
+        repo: str,
+        tag: str,
+        *,
+        source: str,
+        touch_updated: bool,
+        digest: str = "",
+        platforms: list[str] | None = None,
+        size_bytes: int = 0,
+    ) -> bool:
         reg_key = _registry_key(reg)
         tag = tag or "latest"
         if not reg_key or not repo or not tag:
@@ -407,6 +417,12 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
             cached_rows[key] = row
         elif not row.source:
             row.source = source
+        if digest:
+            row.digest = digest
+        if platforms:
+            row.platforms_json = json.dumps(platforms, ensure_ascii=False)
+        if size_bytes:
+            row.size_bytes = int(size_bytes)
         row.last_seen_at = now
         if touch_updated:
             row.updated_at = now.isoformat()
@@ -436,7 +452,17 @@ async def refresh_registry_cache(db: Session, registry: str = "") -> dict[str, A
             for tag in tags:
                 if not tag:
                     continue
-                if _upsert(registry_id, repo, str(tag), source="catalog", touch_updated=True):
+                detail = getattr(discovery, "tag_details", {}).get(repo, {}).get(str(tag), {})
+                if _upsert(
+                    registry_id,
+                    repo,
+                    str(tag),
+                    source="catalog",
+                    touch_updated=True,
+                    digest=str(detail.get("digest") or ""),
+                    platforms=list(detail.get("platforms") or []),
+                    size_bytes=int(detail.get("size_bytes") or 0),
+                ):
                     refreshed += 1
 
     db.commit()
