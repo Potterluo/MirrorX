@@ -155,7 +155,7 @@ export function CommandBar({
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {version ? (
             <span className="mr-2 hidden font-mono text-xs text-muted-foreground tabular-nums lg:inline">
-              v{version}
+              v{version.replace(/^v/i, '')}
             </span>
           ) : null}
 
