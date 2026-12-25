@@ -176,7 +176,14 @@ export function ImagesPage({ search, tab, onTabChange, openExportTick, onViewTas
     apiClient.listRegistries()
       .then((data) => {
         setRegistries(data.items);
-        setRegistry((current) => (data.items.some((item) => item.id === current) ? current : data.items[0]?.id || ''));
+      setRegistry((current) => {
+        if (data.items.some((item) => item.id === current)) return current;
+        const preferred =
+          data.items.find((item) => /^(host\.docker\.internal|localhost|127\.)/.test(item.id))
+          || data.items.find((item) => item.configured)
+          || data.items[0];
+        return preferred?.id || '';
+      });
       })
       .catch((error) => setRegistryError(messageOf(error, '加载 Registry 列表失败。')));
   }, []);
