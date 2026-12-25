@@ -117,7 +117,36 @@ async def lifespan(app: FastAPI):
         stale_tasks = db.query(SyncTask).filter(SyncTask.last_status == "running").all()
         for task in stale_tasks:
             task.last_status = "failed"
+            task.phase = "failed"
             logger.info("Marked stale task %d as failed", task.id)
+            if task.kind == "image_bundle_export":
+                # Never leave an offline bundle stuck in "exporting" after a
+                # restart killed its worker; the partial directory stays
+                # un-downloadable until the user exports again.
+                from app.features.models.orm import ImageBundle
+                from datetime import datetime, timezone
+
+                bundles = db.query(ImageBundle).filter(ImageBundle.task_id == task.id).all()
+                for bundle in bundles:
+                    bundle.state = "failed"
+                    bundle.error = "导出任务因服务重启中断，请重新导出离线镜像包。"
+                    bundle.finished_at = datetime.now(timezone.utc)
+                    logger.info("Marked stale bundle %d as failed (task %d)", bundle.id, task.id)
+        db.commit()
+
+        # Reconcile any bundle left "exporting" without a live task (for
+        # example after a restart that happened before this cleanup existed).
+        from app.features.models.orm import ImageBundle
+        from datetime import datetime, timezone
+
+        orphan_bundles = db.query(ImageBundle).filter(ImageBundle.state == "exporting").all()
+        for bundle in orphan_bundles:
+            task = db.get(SyncTask, bundle.task_id) if bundle.task_id is not None else None
+            if task is None or task.last_status not in ("queued", "running"):
+                bundle.state = "failed"
+                bundle.error = "导出任务未在运行，已中断，请重新导出离线镜像包。"
+                bundle.finished_at = datetime.now(timezone.utc)
+                logger.info("Marked orphan exporting bundle %d as failed", bundle.id)
         db.commit()
 
         # Mark all running logs as failed
